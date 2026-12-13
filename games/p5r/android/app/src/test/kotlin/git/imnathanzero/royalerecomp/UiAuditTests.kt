@@ -3,9 +3,16 @@ package git.imnathanzero.royalerecomp
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.pow
 
 class UiAuditTests {
@@ -125,5 +132,101 @@ class UiAuditTests {
         // Verify overlap outline contrast >= 3:1 in both themes (onPrimaryContainer on primaryContainer).
         assertTrue(contrast(P5rDarkColorScheme.onPrimaryContainer, P5rDarkColorScheme.primaryContainer) >= 3.0)
         assertTrue(contrast(P5rLightColorScheme.onPrimaryContainer, P5rLightColorScheme.primaryContainer) >= 3.0)
+    }
+
+    @Test
+    fun modManagerScansAemulusLooseModsTogglesAndReordersPriority() {
+        val tempRoot = Files.createTempDirectory("royalerecomp_mods_test").toFile()
+        try {
+            val modsRoot = File(tempRoot, "mods")
+            // 1. Aemulus Package.xml loose-file mod
+            val modA = File(modsRoot, "JokerOutfit")
+            File(modA, "MODEL/CHARACTER/0001").mkdirs()
+            File(modA, "Package.xml").writeText(
+                "<Metadata><Name>Joker Trenchcoat</Name><Author>Velvet</Author><Version>1.2</Version></Metadata>"
+            )
+            File(modA, "MODEL/CHARACTER/0001/C0001.GMD").writeText("gmd_data")
+
+            // 2. Reloaded-II P5REssentials/CPK + ExeFS patch mod
+            val modB = File(modsRoot, "60FpsTweaks")
+            File(modB, "P5REssentials/CPK/Tweaks/INIT").mkdirs()
+            File(modB, "exefs").mkdirs()
+            File(modB, "ModConfig.json").writeText(
+                """{"ModName":"UI & Battle Tweaks","ModAuthor":"Phantom","ModVersion":"0.9"}"""
+            )
+            File(modB, "P5REssentials/CPK/Tweaks/INIT/DAT.PAK").writeText("pak_data")
+            File(modB, "exefs/708BCACA873EA32B.pchtxt").writeText("@nsobid-708BCACA873EA32B\n")
+
+            // 3. Legacy underscore-disabled mod
+            val modC = File(modsRoot, "_OldMod")
+            File(modC, "EN/MSG").mkdirs()
+            File(modC, "EN/MSG/M01.BMD").writeText("bmd_data")
+
+            // Simulate C++ runtime .loaded.tsv report
+            File(modsRoot, ".loaded.tsv").writeText(
+                "timestamp=1000\ttotal=3\tenabled=2\tcpk_overrides=2\texefs_applied=1\n" +
+                    "JokerOutfit\t1\t1\t0\t0\n" +
+                    "60FpsTweaks\t1\t1\t0\t1\n" +
+                    "_OldMod\t0\t1\t0\t0\n"
+            )
+
+            val snap1 = ModManager.scan(tempRoot)
+            assertEquals(3, snap1.mods.size)
+            assertNotNull(snap1.lastRun)
+            assertEquals(2, snap1.lastRun!!.enabledModsCount)
+
+            val itemB = snap1.mods.first { it.id == "60FpsTweaks" }
+            assertEquals("UI & Battle Tweaks", itemB.displayName)
+            assertEquals("Phantom", itemB.author)
+            assertEquals(1, itemB.looseCpkFiles)
+            assertEquals(1, itemB.exefsPatches)
+            assertTrue(itemB.enabled)
+            assertTrue(itemB.verifiedLoadedLastRun)
+
+            val itemC = snap1.mods.first { it.id == "_OldMod" }
+            assertFalse(itemC.enabled)
+
+            // Disable 60FpsTweaks, enable _OldMod, and move _OldMod to priority #1
+            var updated = ModManager.setEnabled(snap1.mods, "60FpsTweaks", false)
+            updated = ModManager.setEnabled(updated, "_OldMod", true)
+            val oldIdx = updated.indexOfFirst { it.id == "_OldMod" }
+            while (updated.first().id != "_OldMod") {
+                val cur = updated.indexOfFirst { it.id == "_OldMod" }
+                updated = ModManager.movePriority(updated, cur, -1)
+            }
+            assertTrue(oldIdx >= 0)
+            assertTrue(ModManager.writeManifest(updated, tempRoot))
+
+            // Reload from disk and verify exact order & enabled flags match mods.txt
+            val snap2 = ModManager.scan(tempRoot)
+            assertEquals("_OldMod", snap2.mods[0].id)
+            assertTrue(snap2.mods[0].enabled)
+            assertFalse(snap2.mods.first { it.id == "60FpsTweaks" }.enabled)
+
+            // Test ZIP mod import (with single top-level wrapper folder)
+            val zipBytes = ByteArrayOutputStream().also { bos ->
+                ZipOutputStream(bos).use { zos ->
+                    zos.putNextEntry(ZipEntry("CustomMusicMod/Package.xml"))
+                    zos.write("<Metadata><Name>Custom BGM</Name></Metadata>".toByteArray())
+                    zos.closeEntry()
+                    zos.putNextEntry(ZipEntry("CustomMusicMod/SOUND/BGM/B01.ACB"))
+                    zos.write("acb_bytes".toByteArray())
+                    zos.closeEntry()
+                }
+            }.toByteArray()
+
+            val importedFolder = ModManager.importZip(
+                inputFn = { ByteArrayInputStream(zipBytes) },
+                zipDisplayName = "CustomMusicMod.zip",
+                dataRoot = tempRoot
+            )
+            assertEquals("CustomMusicMod", importedFolder)
+            val snap3 = ModManager.scan(tempRoot)
+            val bgmMod = snap3.mods.first { it.id == "CustomMusicMod" }
+            assertEquals("Custom BGM", bgmMod.displayName)
+            assertEquals(1, bgmMod.looseCpkFiles)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

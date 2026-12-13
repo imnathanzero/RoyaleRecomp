@@ -34,8 +34,10 @@ SEGA or Nintendo.
 6. Press **Play**.
 
 Keep the game file where it is: every start reads the game from it. Saves are kept in
-`Internal storage/RoyaleRecomp/user/save`; the home screen can import and export them. Mods (LayeredFS style) can be
-placed in `Internal storage/RoyaleRecomp/mods/<ModName>/romfs/...` (see [docs/MODS.md](docs/MODS.md)).
+`Internal storage/RoyaleRecomp/user/save`; the home screen can import and export them. Mods (experimental native
+**Aemulus / Reloaded-II loose CPK files**, LayeredFS `romfs/`, and ExeFS `.ips`/`.pchtxt` patches) go in
+`Internal storage/RoyaleRecomp/mods/<ModName>/` and can be imported, reordered, and enabled or disabled from the
+**Mods** tab (see [docs/MODS.md](docs/MODS.md)).
 
 ### Options
 

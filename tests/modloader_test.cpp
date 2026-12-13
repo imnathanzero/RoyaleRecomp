@@ -1,0 +1,196 @@
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "../runtime/src/modloader.h"
+
+namespace fs = std::filesystem;
+
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "CHECK failed at line %d: %s\n", __LINE__, #cond); std::abort(); } } while (0)
+
+namespace {
+
+uint16_t be16(const uint8_t* p) { return uint16_t((uint16_t(p[0]) << 8) | p[1]); }
+uint32_t be32(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+}
+uint64_t be64(const uint8_t* p) { return (uint64_t(be32(p)) << 32) | be32(p + 4); }
+uint64_t le64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v |= uint64_t(p[i]) << (8 * i);
+    return v;
+}
+
+void write_text(const fs::path& p, const std::string& content) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    CHECK(f.good());
+    f.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
+struct ParsedTocRow {
+    std::string dir;
+    std::string file;
+    uint32_t comp_size = 0;
+    uint32_t extract_size = 0;
+    uint64_t rel_off = 0;
+    uint32_t id = 0;
+};
+
+std::vector<ParsedTocRow> parse_virtual_cpk_toc(const nx::modloader::VirtualCpk& cpk) {
+    uint8_t hdr[16] = {};
+    CHECK(cpk.read(0, hdr, 16) == 16);
+    CHECK(std::memcmp(hdr, "CPK ", 4) == 0);
+
+    uint8_t thdr[16] = {};
+    CHECK(cpk.read(0x800, thdr, 16) == 16);
+    CHECK(std::memcmp(thdr, "TOC ", 4) == 0);
+    uint64_t tsz = le64(thdr + 8);
+    std::vector<uint8_t> td(static_cast<size_t>(tsz));
+    CHECK(cpk.read(0x810, td.data(), td.size()) == td.size());
+    CHECK(std::memcmp(td.data(), "@UTF", 4) == 0);
+
+    const uint8_t* p = td.data();
+    size_t base = 8;
+    size_t rows_off = base + be16(p + 10);
+    size_t str_off = base + be32(p + 12);
+    uint16_t ncols = be16(p + 24);
+    uint16_t row_len = be16(p + 26);
+    uint32_t nrows = be32(p + 28);
+    CHECK(ncols == 7 && row_len == 28);
+
+    auto cstr = [&](uint32_t o) {
+        size_t s = str_off + o;
+        CHECK(s < td.size());
+        size_t e = s;
+        while (e < td.size() && p[e]) e++;
+        return std::string(reinterpret_cast<const char*>(p + s), e - s);
+    };
+
+    std::vector<ParsedTocRow> rows;
+    std::string prev_full;
+    for (uint32_t r = 0; r < nrows; r++) {
+        size_t q = rows_off + size_t(r) * row_len;
+        ParsedTocRow row;
+        row.dir = cstr(be32(p + q));
+        row.file = cstr(be32(p + q + 4));
+        row.comp_size = be32(p + q + 8);
+        row.extract_size = be32(p + q + 12);
+        row.rel_off = be64(p + q + 16);
+        row.id = be32(p + q + 24);
+
+        std::string full = row.dir.empty() ? row.file : (row.dir + "/" + row.file);
+        if (r > 0) {
+            CHECK(prev_full < full);
+        }
+        prev_full = full;
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+}  // namespace
+
+int main() {
+    fs::path tmp = fs::temp_directory_path() / "royalerecomp_modloader_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp / "mods");
+
+    // 1. Test path normalization across Aemulus & Reloaded-II layouts
+    {
+        std::string d, f;
+        CHECK(nx::modloader::map_loose_cpk_path("MODEL/CHARACTER/0001/C0001.GMD", false, d, f));
+        CHECK(d == "PATCH1/MODEL/CHARACTER/0001" && f == "C0001.GMD");
+
+        CHECK(nx::modloader::map_loose_cpk_path("en/init/dat.pak", false, d, f));
+        CHECK(d == "EN/INIT" && f == "DAT.PAK");
+
+        CHECK(nx::modloader::map_loose_cpk_path("ALL_USEU.CPK/BASE/FONT/FONT0.FNT", true, d, f));
+        CHECK(d == "BASE/FONT" && f == "FONT0.FNT");
+
+        CHECK(!nx::modloader::map_loose_cpk_path("Package.xml", false, d, f));
+        CHECK(!nx::modloader::map_loose_cpk_path("../escape/file.bin", true, d, f));
+    }
+
+    // 2. Create 4 test mods:
+    //    - HighPriorityAemulus (Aemulus Package.xml + direct MODEL/ + EN/)
+    //    - LowPriorityReloaded (ModConfig.json + P5REssentials/CPK/CustomBind/MODEL/ overridden by HighPriority)
+    //    - DisabledViaManifest (enabled=0 in mods.txt, must be skipped)
+    //    - _LegacyDisabled (unlisted in mods.txt, starts with '_', must default to disabled)
+    write_text(tmp / "mods" / "HighPriorityAemulus" / "Package.xml",
+               "<Metadata><Name>Joker Coat Overhaul</Name><Author>PhantomModder</Author><Version>2.1</Version></Metadata>");
+    write_text(tmp / "mods" / "HighPriorityAemulus" / "model" / "character" / "0001" / "c0001.gmd", "HIGH_PRIORITY_GMD_PAYLOAD");
+    write_text(tmp / "mods" / "HighPriorityAemulus" / "EN" / "INIT" / "DAT.PAK", "ENGLISH_DAT_PAK");
+
+    write_text(tmp / "mods" / "LowPriorityReloaded" / "ModConfig.json",
+               "{\n  \"ModName\": \"Base Costume Pack\",\n  \"ModAuthor\": \"VelvetDev\",\n  \"ModVersion\": \"1.0.0\"\n}");
+    write_text(tmp / "mods" / "LowPriorityReloaded" / "P5REssentials" / "CPK" / "Costumes" / "MODEL" / "CHARACTER" / "0001" / "C0001.GMD",
+               "LOW_PRIORITY_SHOULD_LOSE");
+    write_text(tmp / "mods" / "LowPriorityReloaded" / "P5REssentials" / "CPK" / "Costumes" / "BUSTUP" / "B001.BIN",
+               "BUSTUP_PAYLOAD_BYTES_12345");
+
+    write_text(tmp / "mods" / "DisabledViaManifest" / "CPK" / "ALL_USEU.CPK" / "BASE" / "FIELD" / "F001.PAC",
+               "DISABLED_SHOULD_NOT_LOAD");
+
+    write_text(tmp / "mods" / "_LegacyDisabled" / "SOUND" / "BGM.ACB",
+               "LEGACY_DISABLED_SHOULD_NOT_LOAD");
+
+    write_text(tmp / "mods" / "mods.txt",
+               "1|HighPriorityAemulus\n"
+               "0|DisabledViaManifest\n"
+               "1|LowPriorityReloaded\n");
+
+    auto mods = nx::modloader::scan_all_mods(tmp);
+    CHECK(mods.size() == 4);
+    CHECK(mods[0].id == "HighPriorityAemulus" && mods[0].enabled);
+    CHECK(mods[0].display_name == "Joker Coat Overhaul" && mods[0].author == "PhantomModder" && mods[0].version == "2.1");
+    CHECK(mods[1].id == "DisabledViaManifest" && !mods[1].enabled);
+    CHECK(mods[2].id == "LowPriorityReloaded" && mods[2].enabled);
+    CHECK(mods[2].display_name == "Base Costume Pack" && mods[2].author == "VelvetDev");
+    CHECK(mods[3].id == "_LegacyDisabled" && !mods[3].enabled);
+
+    // Collect enabled loose files from lowest priority to highest priority
+    std::vector<nx::modloader::LooseFile> loose;
+    for (auto it = mods.rbegin(); it != mods.rend(); ++it) {
+        if (!it->enabled) continue;
+        loose.insert(loose.end(), it->loose_cpk_files.begin(), it->loose_cpk_files.end());
+    }
+
+    std::string err;
+    auto vcpk = nx::modloader::VirtualCpk::build(nullptr, loose, err);
+    CHECK(vcpk != nullptr && err.empty());
+    CHECK(vcpk->entry_count() == 3);
+
+    auto rows = parse_virtual_cpk_toc(*vcpk);
+    CHECK(rows.size() == 3);
+
+    // Verify contents of each entry via VirtualCpk::read
+    for (const auto& r : rows) {
+        std::string buf(r.comp_size, '\0');
+        uint64_t got = vcpk->read(0x800 + r.rel_off, buf.data(), r.comp_size);
+        CHECK(got == r.comp_size);
+        std::string full = r.dir + "/" + r.file;
+        if (full == "EN/INIT/DAT.PAK") {
+            CHECK(buf == "ENGLISH_DAT_PAK");
+        } else if (full == "PATCH1/BUSTUP/B001.BIN") {
+            CHECK(buf == "BUSTUP_PAYLOAD_BYTES_12345");
+        } else if (full == "PATCH1/MODEL/CHARACTER/0001/C0001.GMD") {
+            // HighPriorityAemulus (#1) MUST win over LowPriorityReloaded (#3)!
+            CHECK(buf == "HIGH_PRIORITY_GMD_PAYLOAD");
+        } else {
+            CHECK(false);
+        }
+    }
+
+    nx::modloader::write_loaded_state(tmp, mods, vcpk->loose_override_count(), 0);
+    CHECK(fs::is_regular_file(tmp / "mods" / ".loaded.tsv"));
+
+    fs::remove_all(tmp, ec);
+    std::printf("modloader_test: all Aemulus loose-file & VirtualCpk checks passed!\n");
+    return 0;
+}

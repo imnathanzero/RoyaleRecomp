@@ -6,6 +6,7 @@ Place mod folders in `Internal storage/RoyaleRecomp/mods/<ModName>/`, or import 
 ## Supported Mod Formats
 
 1. **Aemulus & Reloaded-II Loose CPK Files (Experimental, no CPK repacking needed):**
+   - `mods/<ModName>/p5r/bind/...` and `mods/<ModName>/p5r/mods.cpk` (Aemulus Switch output layout)
    - `mods/<ModName>/MODEL/...`, `BUSTUP/...`, `FIELD/...`, `FONT/...`, `INIT/...`, `SOUND/...`, `MSG/...`, etc.
    - `mods/<ModName>/EN/...`, `ES/...`, `FR/...`, `DE/...`, `IT/...`, `JA/...`, `BASE/...`, `SOUND_E/...`, `SOUND_J/...`
    - `mods/<ModName>/CPK/<Folder>/...` or `mods/<ModName>/CPK/ALL_USEU.CPK/...`

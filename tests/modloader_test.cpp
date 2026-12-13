@@ -190,6 +190,59 @@ int main() {
     nx::modloader::write_loaded_state(tmp, mods, vcpk->loose_override_count(), 0);
     CHECK(fs::is_regular_file(tmp / "mods" / ".loaded.tsv"));
 
+    // 3. Test Aemulus Switch output layout: p5r/bind/ + p5r/mods.cpk
+    {
+        fs::path tmp2 = fs::temp_directory_path() / "royalerecomp_p5r_bind_test";
+        fs::remove_all(tmp2, ec);
+        fs::create_directories(tmp2 / "mods" / "SwitchOutputMod" / "p5r" / "bind" / "EN" / "MSG");
+        write_text(tmp2 / "mods" / "SwitchOutputMod" / "p5r" / "bind" / "EN" / "MSG" / "M01.BMD", "BIND_LOOSE_BMD");
+
+        // Build a real mods.cpk containing BASE/INIT/TABLE.TBL and EN/MSG/M01.BMD (bind/ should override mods.cpk)
+        fs::path cpk_src1 = tmp2 / "_src_tbl.bin";
+        fs::path cpk_src2 = tmp2 / "_src_m01.bin";
+        write_text(cpk_src1, "MODS_CPK_TABLE_DATA");
+        write_text(cpk_src2, "MODS_CPK_OLD_M01");
+        std::vector<nx::modloader::LooseFile> pack_src = {
+            {"BASE/INIT", "TABLE.TBL", cpk_src1, 19, "pack"},
+            {"EN/MSG", "M01.BMD", cpk_src2, 16, "pack"}
+        };
+        auto packed_mods_cpk = nx::modloader::VirtualCpk::build(nullptr, pack_src, err);
+        CHECK(packed_mods_cpk != nullptr && err.empty());
+        {
+            std::vector<uint8_t> cpk_bytes(static_cast<size_t>(packed_mods_cpk->size()));
+            CHECK(packed_mods_cpk->read(0, cpk_bytes.data(), cpk_bytes.size()) == cpk_bytes.size());
+            std::ofstream out_cpk(tmp2 / "mods" / "SwitchOutputMod" / "p5r" / "mods.cpk", std::ios::binary | std::ios::trunc);
+            out_cpk.write(reinterpret_cast<const char*>(cpk_bytes.data()), static_cast<std::streamsize>(cpk_bytes.size()));
+            CHECK(out_cpk.good());
+        }
+
+        auto sw_mods = nx::modloader::scan_all_mods(tmp2);
+        CHECK(sw_mods.size() == 1);
+        CHECK(sw_mods[0].loose_cpk_files.size() == 1);
+        CHECK(sw_mods[0].mod_cpks.size() == 1);
+
+        auto merged_vcpk = nx::modloader::VirtualCpk::build(
+            nullptr, sw_mods[0].loose_cpk_files, err, sw_mods[0].mod_cpks);
+        CHECK(merged_vcpk != nullptr && err.empty());
+        CHECK(merged_vcpk->entry_count() == 2);
+
+        auto sw_rows = parse_virtual_cpk_toc(*merged_vcpk);
+        CHECK(sw_rows.size() == 2);
+        for (const auto& r : sw_rows) {
+            std::string buf(r.comp_size, '\0');
+            CHECK(merged_vcpk->read(0x800 + r.rel_off, buf.data(), r.comp_size) == r.comp_size);
+            std::string full = r.dir + "/" + r.file;
+            if (full == "BASE/INIT/TABLE.TBL") {
+                CHECK(buf == "MODS_CPK_TABLE_DATA");
+            } else if (full == "EN/MSG/M01.BMD") {
+                CHECK(buf == "BIND_LOOSE_BMD");
+            } else {
+                CHECK(false);
+            }
+        }
+        fs::remove_all(tmp2, ec);
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("modloader_test: all Aemulus loose-file & VirtualCpk checks passed!\n");
     return 0;

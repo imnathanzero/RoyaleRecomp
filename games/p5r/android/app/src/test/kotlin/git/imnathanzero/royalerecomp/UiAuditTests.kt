@@ -225,6 +225,27 @@ class UiAuditTests {
             val bgmMod = snap3.mods.first { it.id == "CustomMusicMod" }
             assertEquals("Custom BGM", bgmMod.displayName)
             assertEquals(1, bgmMod.looseCpkFiles)
+
+            // Test Aemulus Switch output ZIP (p5r/bind/ + p5r/mods.cpk) preserves p5r/ structure
+            val p5rZipBytes = ByteArrayOutputStream().also { bos ->
+                ZipOutputStream(bos).use { zos ->
+                    zos.putNextEntry(ZipEntry("p5r/bind/MODEL/CHARACTER/C01.GMD"))
+                    zos.write("gmd".toByteArray())
+                    zos.closeEntry()
+                    zos.putNextEntry(ZipEntry("p5r/mods.cpk"))
+                    zos.write("CPK ".toByteArray())
+                    zos.closeEntry()
+                }
+            }.toByteArray()
+            val p5rImported = ModManager.importZip(
+                inputFn = { ByteArrayInputStream(p5rZipBytes) },
+                zipDisplayName = "AemulusSwitchOutput.zip",
+                dataRoot = tempRoot
+            )
+            assertEquals("AemulusSwitchOutput", p5rImported)
+            val snap4 = ModManager.scan(tempRoot)
+            val swMod = snap4.mods.first { it.id == "AemulusSwitchOutput" }
+            assertEquals(2, swMod.looseCpkFiles)
         } finally {
             tempRoot.deleteRecursively()
         }

@@ -274,6 +274,7 @@ object ModManager {
         val singleUp = singleRoot.uppercase(Locale.ROOT)
         val stripWrapper = singleRoot.isNotEmpty() &&
             entries.all { it.contains('/') } &&
+            singleUp != "P5R" && singleUp != "BIND" &&
             singleUp != "CPK" && singleUp != "ROMFS" && singleUp != "EXEFS" &&
             singleUp != "EXEFS_PATCHES" && singleUp != "P5RESSENTIALS" &&
             singleUp != "P5RPC.MODLOADER" && singleUp != "APP_CONFIG" &&
@@ -356,7 +357,7 @@ object ModManager {
         }
 
         var exefsCount = countExefsInDir(dir)
-        var looseCpkCount = 0
+        var looseCpkCount = countCpkArchivesInDir(dir)
         var romfsCount = 0
 
         for (child in topFiles) {
@@ -367,6 +368,35 @@ object ModManager {
             when {
                 lo == "exefs" || lo == "exefs_patches" -> {
                     exefsCount += countExefsInDir(child)
+                }
+                lo == "p5r" -> {
+                    val pKids = child.listFiles() ?: emptyArray()
+                    for (pk in pKids) {
+                        val plo = pk.name.lowercase(Locale.ROOT)
+                        val pup = pk.name.uppercase(Locale.ROOT)
+                        if (pk.isFile) {
+                            if (plo.endsWith(".cpk")) looseCpkCount++
+                            else if (plo.endsWith(".ips") || plo.endsWith(".pchtxt")) exefsCount++
+                        } else if (pk.isDirectory && !pk.name.startsWith(".")) {
+                            when {
+                                plo == "bind" -> looseCpkCount += countLooseFilesRecursive(pk)
+                                plo == "exefs" || plo == "exefs_patches" -> exefsCount += countExefsInDir(pk)
+                                plo == "romfs" -> romfsCount += countRegularFilesRecursive(pk)
+                                pup == "CPK" -> {
+                                    for (ck in (pk.listFiles() ?: emptyArray())) {
+                                        if (ck.isFile && ck.name.uppercase(Locale.ROOT).endsWith(".CPK")) romfsCount++
+                                        else if (ck.isDirectory && !ck.name.startsWith(".")) looseCpkCount += countLooseFilesRecursive(ck)
+                                    }
+                                }
+                                CPK_BIND_ROOTS.contains(pup) || P5R_ASSET_DIRS.contains(pup) -> {
+                                    looseCpkCount += countLooseFilesRecursive(pk)
+                                }
+                            }
+                        }
+                    }
+                }
+                lo == "bind" -> {
+                    looseCpkCount += countLooseFilesRecursive(child)
                 }
                 lo == "romfs" -> {
                     val rKids = child.listFiles() ?: emptyArray()
@@ -379,6 +409,13 @@ object ModManager {
                                 } else if (ck.isDirectory && !ck.name.startsWith(".")) {
                                     looseCpkCount += countLooseFilesRecursive(ck)
                                 }
+                            }
+                        } else if (rk.isDirectory && rk.name.equals("p5r", ignoreCase = true)) {
+                            for (pk in (rk.listFiles() ?: emptyArray())) {
+                                val plo = pk.name.lowercase(Locale.ROOT)
+                                if (pk.isFile && plo.endsWith(".cpk")) looseCpkCount++
+                                else if (pk.isDirectory && plo == "bind") looseCpkCount += countLooseFilesRecursive(pk)
+                                else romfsCount += countRegularFilesRecursive(pk)
                             }
                         } else if (rk.isDirectory && (CPK_BIND_ROOTS.contains(rup) || P5R_ASSET_DIRS.contains(rup))) {
                             looseCpkCount += countLooseFilesRecursive(rk)
@@ -432,6 +469,11 @@ object ModManager {
     private fun countExefsInDir(dir: File): Int =
         dir.listFiles()?.count {
             it.isFile && (it.name.endsWith(".ips", ignoreCase = true) || it.name.endsWith(".pchtxt", ignoreCase = true))
+        } ?: 0
+
+    private fun countCpkArchivesInDir(dir: File): Int =
+        dir.listFiles()?.count {
+            it.isFile && it.name.endsWith(".cpk", ignoreCase = true)
         } ?: 0
 
     private fun countRegularFilesRecursive(f: File): Int {

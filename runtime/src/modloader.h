@@ -37,6 +37,7 @@ struct ModEntry {
 
     std::vector<std::filesystem::path> romfs_roots;
     std::vector<std::filesystem::path> exefs_patches;
+    std::vector<std::filesystem::path> mod_cpks;  // Packed CPK overlays (e.g. p5r/mods.cpk, mods.cpk)
     std::vector<LooseFile> loose_cpk_files;
 };
 
@@ -54,7 +55,8 @@ public:
 
     static std::shared_ptr<VirtualCpk> build(const BaseCpkSource* base_patch1,
                                              const std::vector<LooseFile>& loose_low_to_high,
-                                             std::string& error);
+                                             std::string& error,
+                                             const std::vector<std::filesystem::path>& extra_cpks_low_to_high = {});
 
     uint64_t size() const { return total_size_; }
     size_t entry_count() const { return entry_count_; }

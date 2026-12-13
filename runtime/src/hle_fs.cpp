@@ -264,6 +264,7 @@ void scan_mods() {
     // Unified Modloader scan: respects mods/mods.txt enable/disable toggles & priority order (#1 highest priority)
     auto packages = modloader::scan_all_mods(data_root());
     std::vector<modloader::LooseFile> loose_low_to_high;
+    std::vector<fs::path> extra_cpks_low_to_high;
     // Iterate from lowest priority to highest priority so higher-priority mods sit at the back of g_mod_roots & loose list
     for (auto it = packages.rbegin(); it != packages.rend(); ++it) {
         if (!it->enabled) {
@@ -271,16 +272,18 @@ void scan_mods() {
             continue;
         }
         for (const auto& rr : it->romfs_roots) found.push_back(rr);
+        extra_cpks_low_to_high.insert(extra_cpks_low_to_high.end(), it->mod_cpks.begin(), it->mod_cpks.end());
         loose_low_to_high.insert(loose_low_to_high.end(), it->loose_cpk_files.begin(), it->loose_cpk_files.end());
-        log("fs: mod active: %s (%zu loose CPK files, %zu RomFS roots, %zu ExeFS patches)",
-            it->id.c_str(), it->loose_cpk_files.size(), it->romfs_roots.size(), it->exefs_patches.size());
+        log("fs: mod active: %s (%zu loose CPK files, %zu packed CPKs, %zu RomFS roots, %zu ExeFS patches)",
+            it->id.c_str(), it->loose_cpk_files.size(), it->mod_cpks.size(), it->romfs_roots.size(),
+            it->exefs_patches.size());
     }
 
     g_mod_roots = std::move(found);
 
-    // Synthesize virtual PATCH1.CPK if any enabled mod provides Aemulus/Reloaded-II loose CPK files
+    // Synthesize virtual PATCH1.CPK if any enabled mod provides Aemulus/Reloaded-II loose files or mods.cpk overlays
     size_t active_cpk_overrides = 0;
-    if (!loose_low_to_high.empty()) {
+    if (!loose_low_to_high.empty() || !extra_cpks_low_to_high.empty()) {
         modloader::BaseCpkSource base_src;
         modloader::BaseCpkSource* base_ptr = nullptr;
         fs::path packed_patch1 = mod_file("CPK/PATCH1.CPK");
@@ -310,7 +313,7 @@ void scan_mods() {
             }
         }
         std::string verr;
-        g_virtual_patch1 = modloader::VirtualCpk::build(base_ptr, loose_low_to_high, verr);
+        g_virtual_patch1 = modloader::VirtualCpk::build(base_ptr, loose_low_to_high, verr, extra_cpks_low_to_high);
         if (g_virtual_patch1) {
             active_cpk_overrides = g_virtual_patch1->loose_override_count();
             log("fs: Aemulus virtual PATCH1.CPK mounted: %zu total entries (%zu loose overrides, %.2f MiB)",

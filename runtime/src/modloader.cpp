@@ -256,22 +256,55 @@ void collect_exefs_dir(const fs::path& d, std::vector<fs::path>& out) {
     }
 }
 
+void scan_p5r_output_dir(const fs::path& dir, ModEntry& m) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        std::string raw = to_utf8(entry.path().filename());
+        if (raw.empty() || raw[0] == '.') continue;
+        std::string lo = to_lower_ascii(raw);
+        std::string up = to_upper_ascii(raw);
+        if (entry.is_regular_file(ec)) {
+            std::string ext = to_lower_ascii(to_utf8(entry.path().extension()));
+            if (ext == ".cpk") m.mod_cpks.push_back(entry.path());
+            else if (ext == ".ips" || ext == ".pchtxt") m.exefs_patches.push_back(entry.path());
+            continue;
+        }
+        if (!entry.is_directory(ec)) continue;
+        if (lo == "bind") {
+            collect_loose_tree(entry.path(), "", true, m.id, m.loose_cpk_files);
+        } else if (lo == "exefs" || lo == "exefs_patches") {
+            collect_exefs_dir(entry.path(), m.exefs_patches);
+        } else if (lo == "romfs") {
+            m.romfs_roots.push_back(entry.path());
+        } else if (up == "CPK") {
+            scan_cpk_container_dir(entry.path(), m.id, m.loose_cpk_files);
+        } else if (is_cpk_bind_root(up) || is_p5r_asset_dir(up)) {
+            collect_loose_tree(entry.path(), up, true, m.id, m.loose_cpk_files);
+        }
+    }
+}
+
 void scan_single_mod(ModEntry& m) {
     read_mod_metadata(m);
     std::error_code ec;
 
-    // 1. ExeFS patches (exefs/, exefs_patches/, or top-level .ips/.pchtxt)
+    // 1. ExeFS patches and packed mod CPKs (e.g. mods.cpk) at top level
     collect_exefs_dir(m.dir, m.exefs_patches);
     for (const auto& child : fs::directory_iterator(m.dir, ec)) {
+        if (child.is_regular_file(ec)) {
+            std::string ext = to_lower_ascii(to_utf8(child.path().extension()));
+            if (ext == ".cpk") m.mod_cpks.push_back(child.path());
+            continue;
+        }
         if (!child.is_directory(ec)) continue;
         std::string lo = to_lower_ascii(to_utf8(child.path().filename()));
         if (lo == "exefs" || lo == "exefs_patches") {
             collect_exefs_dir(child.path(), m.exefs_patches);
         }
     }
-    std::sort(m.exefs_patches.begin(), m.exefs_patches.end());
 
-    // 2. Inspect top-level children for RomFS, Reloaded-II P5REssentials/CPK, Aemulus CPK/, and direct loose roots
+    // 2. Inspect top-level children for RomFS, Reloaded-II P5REssentials/CPK, Aemulus CPK/ & p5r/bind+mods.cpk, and direct loose roots
     for (const auto& child : fs::directory_iterator(m.dir, ec)) {
         if (!child.is_directory(ec)) continue;
         std::string raw_name = to_utf8(child.path().filename());
@@ -280,6 +313,16 @@ void scan_single_mod(ModEntry& m) {
         std::string up = to_upper_ascii(raw_name);
 
         if (lo == "exefs" || lo == "exefs_patches") continue;
+
+        if (lo == "p5r") {
+            scan_p5r_output_dir(child.path(), m);
+            continue;
+        }
+
+        if (lo == "bind") {
+            collect_loose_tree(child.path(), "", true, m.id, m.loose_cpk_files);
+            continue;
+        }
 
         if (lo == "romfs") {
             m.romfs_roots.push_back(child.path());
@@ -290,6 +333,8 @@ void scan_single_mod(ModEntry& m) {
                 std::string rup = to_upper_ascii(rname);
                 if (rup == "CPK") {
                     scan_cpk_container_dir(rsub.path(), m.id, m.loose_cpk_files);
+                } else if (rup == "P5R") {
+                    scan_p5r_output_dir(rsub.path(), m);
                 } else if (is_cpk_bind_root(rup) || is_p5r_asset_dir(rup)) {
                     collect_loose_tree(rsub.path(), rup, true, m.id, m.loose_cpk_files);
                 }
@@ -335,6 +380,8 @@ void scan_single_mod(ModEntry& m) {
         }
     }
 
+    std::sort(m.exefs_patches.begin(), m.exefs_patches.end());
+    std::sort(m.mod_cpks.begin(), m.mod_cpks.end());
     std::sort(m.romfs_roots.begin(), m.romfs_roots.end());
     m.romfs_roots.erase(std::unique(m.romfs_roots.begin(), m.romfs_roots.end()), m.romfs_roots.end());
 }
@@ -779,7 +826,7 @@ void write_loaded_state(const fs::path& data_root,
         << "\texefs_applied=" << applied_exefs_patches << "\n";
     for (const auto& m : mods_high_to_low) {
         out << m.id << "\t" << (m.enabled ? 1 : 0)
-            << "\t" << m.loose_cpk_files.size()
+            << "\t" << (m.loose_cpk_files.size() + m.mod_cpks.size())
             << "\t" << m.romfs_roots.size()
             << "\t" << m.exefs_patches.size() << "\n";
     }
@@ -789,8 +836,9 @@ VirtualCpk::~VirtualCpk() = default;
 
 std::shared_ptr<VirtualCpk> VirtualCpk::build(const BaseCpkSource* base_patch1,
                                               const std::vector<LooseFile>& loose_low_to_high,
-                                              std::string& error) {
-    if (loose_low_to_high.empty()) return nullptr;
+                                              std::string& error,
+                                              const std::vector<fs::path>& extra_cpks_low_to_high) {
+    if (loose_low_to_high.empty() && extra_cpks_low_to_high.empty()) return nullptr;
 
     struct MergedItem {
         std::string dir;
@@ -816,6 +864,57 @@ std::shared_ptr<VirtualCpk> VirtualCpk::build(const BaseCpkSource* base_patch1,
     }
 
     size_t loose_applied = 0;
+    for (const auto& cpk_path : extra_cpks_low_to_high) {
+        std::error_code ec;
+        if (!fs::is_regular_file(cpk_path, ec)) continue;
+        std::string host_p = to_utf8(cpk_path);
+        uint64_t cpk_sz = uint64_t(fs::file_size(cpk_path, ec));
+        if (ec || cpk_sz < 0x820) continue;
+        BaseCpkSource src;
+        src.size = cpk_sz;
+        src.read = [host_p](uint64_t off, void* dst, uint64_t len) -> uint64_t {
+            FILE* f = std::fopen(host_p.c_str(), "rb");
+            if (!f) return 0;
+            std::fseek(f, 0, SEEK_END);
+            std::fseek(f, long(off), SEEK_SET);
+            size_t r = std::fread(dst, 1, static_cast<size_t>(len), f);
+            std::fclose(f);
+            return uint64_t(r);
+        };
+#if !defined(_WIN32)
+        src.read = [host_p](uint64_t off, void* dst, uint64_t len) -> uint64_t {
+            int fd = ::open(host_p.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) return 0;
+            uint8_t* out = static_cast<uint8_t*>(dst);
+            uint64_t done = 0;
+            while (done < len) {
+                ssize_t r = ::pread(fd, out + done, static_cast<size_t>(len - done), static_cast<off_t>(off + done));
+                if (r <= 0) break;
+                done += uint64_t(r);
+            }
+            ::close(fd);
+            return done;
+        };
+#endif
+        std::vector<BaseTocEntry> cpk_entries;
+        if (parse_base_cpk_entries(src, cpk_entries)) {
+            for (const auto& b : cpk_entries) {
+                std::string dir = b.dir;
+                if (dir.empty()) {
+                    dir = "PATCH1";
+                } else {
+                    auto slash = dir.find('/');
+                    std::string first = slash == std::string::npos ? dir : dir.substr(0, slash);
+                    if (!is_cpk_bind_root(first)) dir = "PATCH1/" + dir;
+                }
+                std::string full = dir + "/" + b.file;
+                auto it = merged.find(full);
+                if (it == merged.end() || !it->second.is_loose) loose_applied++;
+                merged[full] = {dir, b.file, full, true, b.comp_size, b.extract_size, b.abs_offset, host_p};
+            }
+        }
+    }
+
     for (const auto& lf : loose_low_to_high) {
         if (lf.size > 0xFFFFFFFFull) {
             error = "loose CPK file exceeds 4 GiB limit: " + to_utf8(lf.host_path);
@@ -874,6 +973,7 @@ std::shared_ptr<VirtualCpk> VirtualCpk::build(const BaseCpkSource* base_patch1,
             sp.size = item.comp_size;
             if (item.is_loose) {
                 sp.kind = SpanKind::HostLooseFile;
+                sp.src_offset = item.base_abs_off;
                 sp.host_path = item.host_path;
             } else {
                 sp.kind = SpanKind::BaseCpk;
@@ -997,7 +1097,7 @@ uint64_t VirtualCpk::read(uint64_t offset, void* dst, uint64_t len) const {
                 if (base_.read) base_.read(it->src_offset + rel, target, seg_len);
                 break;
             case SpanKind::HostLooseFile:
-                read_host_file(it->host_path, rel, target, seg_len);
+                read_host_file(it->host_path, it->src_offset + rel, target, seg_len);
                 break;
         }
     }

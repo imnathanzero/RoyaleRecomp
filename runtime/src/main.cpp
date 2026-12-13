@@ -2,10 +2,13 @@
 // nn::init::Start(main thread handle, main module base, init, fini) like rtld's _start.
 // The platform's entry point (platform_win.cpp / platform_android.cpp) calls nx::boot().
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -152,6 +155,233 @@ NX_HLE("__process_return", process_return);
 
 // ---- boot -----------------------------------------------------------------------------------------------------
 
+#if NX_NCE
+namespace {
+
+std::string to_upper_hex(std::string s) {
+    for (char& ch : s) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+std::string trim_trailing_zeros_hex(std::string hex) {
+    while (hex.size() > 16 && hex.size() >= 2 && hex[hex.size() - 1] == '0' && hex[hex.size() - 2] == '0')
+        hex.resize(hex.size() - 2);
+    return hex;
+}
+
+bool build_id_matches(const std::string& module_hex, const std::string& candidate_raw) {
+    std::string cand = to_upper_hex(candidate_raw);
+    if (cand.size() < 16 || cand.size() > 64 || (cand.size() & 1)) return false;
+    for (char ch : cand)
+        if (!std::isxdigit(static_cast<unsigned char>(ch))) return false;
+    std::string mod = to_upper_hex(module_hex);
+    std::string mod_trim = trim_trailing_zeros_hex(mod);
+    std::string cand_trim = trim_trailing_zeros_hex(cand);
+    if (mod.compare(0, cand.size(), cand) == 0) return true;
+    return mod_trim == cand_trim;
+}
+
+bool apply_ips_file(const fs::path& path, std::vector<uint8_t>& image, size_t& patched_bytes) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (d.size() < 8) return false;
+    const bool ips32 = std::memcmp(d.data(), "IPS32", 5) == 0;
+    const bool ips24 = !ips32 && std::memcmp(d.data(), "PATCH", 5) == 0;
+    if (!ips32 && !ips24) return false;
+    size_t pos = 5;
+    const size_t off_bytes = ips32 ? 4 : 3;
+    const char* eof_magic = ips32 ? "EEOF" : "EOF";
+    size_t applied = 0;
+    while (pos + off_bytes <= d.size()) {
+        if (std::memcmp(d.data() + pos, eof_magic, off_bytes) == 0) break;
+        uint32_t off = 0;
+        for (size_t i = 0; i < off_bytes; i++) off = (off << 8) | d[pos + i];
+        pos += off_bytes;
+        if (pos + 2 > d.size()) return false;
+        uint16_t len = uint16_t((d[pos] << 8) | d[pos + 1]);
+        pos += 2;
+        if (len == 0) {  // RLE record
+            if (pos + 3 > d.size()) return false;
+            uint16_t rle_len = uint16_t((d[pos] << 8) | d[pos + 1]);
+            uint8_t fill = d[pos + 2];
+            pos += 3;
+            if (off >= 0x100) {
+                const size_t img_off = size_t(off - 0x100);
+                if (img_off + rle_len <= image.size()) {
+                    std::memset(image.data() + img_off, fill, rle_len);
+                    applied += rle_len;
+                }
+            }
+        } else {
+            if (pos + len > d.size()) return false;
+            if (off >= 0x100) {
+                const size_t img_off = size_t(off - 0x100);
+                if (img_off + len <= image.size()) {
+                    std::memcpy(image.data() + img_off, d.data() + pos, len);
+                    applied += len;
+                }
+            }
+            pos += len;
+        }
+    }
+    patched_bytes += applied;
+    return applied > 0;
+}
+
+bool parse_hex_bytes(const std::string& hex, std::vector<uint8_t>& out) {
+    out.clear();
+    if (hex.empty() || (hex.size() & 1)) return false;
+    auto nib = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
+    };
+    out.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        int hi = nib(hex[i]), lo = nib(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(uint8_t((hi << 4) | lo));
+    }
+    return true;
+}
+
+bool apply_pchtxt_file(const fs::path& path, const std::string& module_hex, std::vector<uint8_t>& image,
+                       size_t& patched_bytes) {
+    std::ifstream f(path);
+    if (!f) return false;
+    bool bid_checked = false;
+    bool bid_ok = false;
+    bool enabled = false;
+    int64_t offset_shift = 0;
+    size_t applied = 0;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (auto c = line.find("//"); c != std::string::npos) line.resize(c);
+        auto ltrim = line.find_first_not_of(" \t\r\n");
+        if (ltrim == std::string::npos) continue;
+        auto rtrim = line.find_last_not_of(" \t\r\n");
+        line = line.substr(ltrim, rtrim - ltrim + 1);
+        if (line.empty() || line[0] == '#') continue;
+        if (line[0] == '@') {
+            if (line.rfind("@nsobid-", 0) == 0) {
+                bid_checked = true;
+                std::string bid = line.substr(8);
+                auto sp = bid.find_first_of(" \t");
+                if (sp != std::string::npos) bid.resize(sp);
+                bid_ok = build_id_matches(module_hex, bid);
+                if (!bid_ok) return false;
+            } else if (line == "@enabled") {
+                enabled = true;
+            } else if (line == "@disabled" || line == "@stop") {
+                enabled = false;
+            } else if (line.rfind("@flag ", 0) == 0) {
+                std::istringstream iss(line.substr(6));
+                std::string flag_name, val;
+                if (iss >> flag_name >> val && flag_name == "offset_shift") {
+                    try {
+                        offset_shift = std::stoll(val, nullptr, 0);
+                    } catch (...) {
+                    }
+                }
+            }
+            continue;
+        }
+        if (!enabled) continue;
+        if (bid_checked && !bid_ok) return false;
+        std::istringstream iss(line);
+        std::string off_tok, data_tok;
+        if (!(iss >> off_tok >> data_tok)) continue;
+        uint64_t addr = 0;
+        try {
+            addr = std::stoull(off_tok, nullptr, 16);
+        } catch (...) {
+            continue;
+        }
+        std::vector<uint8_t> bytes;
+        if (data_tok.size() >= 2 && data_tok.front() == '"' && data_tok.back() == '"') {
+            bytes.assign(data_tok.begin() + 1, data_tok.end() - 1);
+        } else if (!parse_hex_bytes(data_tok, bytes)) {
+            continue;
+        }
+        // Switch IPS/pchtxt offsets include the 0x100 NSO header once offset_shift is added; image starts at .text (0x0).
+        const int64_t img_off = int64_t(addr) + offset_shift - 0x100;
+        if (img_off >= 0 && size_t(img_off) + bytes.size() <= image.size()) {
+            std::memcpy(image.data() + size_t(img_off), bytes.data(), bytes.size());
+            applied += bytes.size();
+        }
+    }
+    patched_bytes += applied;
+    return applied > 0;
+}
+
+void apply_exefs_patches(std::vector<std::unique_ptr<nce::NsoModule>>& modules) {
+    std::error_code ec;
+    const fs::path root = fs::u8path(plat::data_root());
+    std::vector<fs::path> patch_dirs;
+    auto add_dir = [&](const fs::path& d) {
+        if (fs::is_directory(d, ec)) patch_dirs.push_back(d);
+    };
+    auto scan_subdirs = [&](const fs::path& base, const char* child) {
+        if (!fs::is_directory(base, ec)) return;
+        for (auto& e : fs::directory_iterator(base, ec)) {
+            if (!e.is_directory(ec)) continue;
+            auto u8 = e.path().filename().u8string();
+            std::string name(u8.begin(), u8.end());
+            if (name.empty() || name[0] == '.' || name[0] == '_') continue;
+            add_dir(child ? (e.path() / child) : e.path());
+        }
+    };
+    add_dir(root / "mods" / "exefs");
+    scan_subdirs(root / "atmosphere" / "exefs_patches", nullptr);
+    scan_subdirs(root / "mods" / "exefs_patches", nullptr);
+    scan_subdirs(root / "mods", "exefs");
+    scan_subdirs(root / "mods", "exefs_patches");
+    std::sort(patch_dirs.begin(), patch_dirs.end());
+    patch_dirs.erase(std::unique(patch_dirs.begin(), patch_dirs.end()), patch_dirs.end());
+
+    std::vector<fs::path> patch_files;
+    for (const auto& d : patch_dirs) {
+        for (auto& e : fs::directory_iterator(d, ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            std::string ext = e.path().extension().string();
+            for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            if (ext == ".ips" || ext == ".pchtxt") patch_files.push_back(e.path());
+        }
+    }
+    std::sort(patch_files.begin(), patch_files.end());
+    if (patch_files.empty()) return;
+
+    for (auto& m : modules) {
+        if (m->build_id.empty()) continue;
+        std::string mod_hex;
+        for (uint8_t b : m->build_id) {
+            char hex[3];
+            std::snprintf(hex, sizeof hex, "%02X", b);
+            mod_hex += hex;
+        }
+        for (const auto& pf : patch_files) {
+            std::string ext = pf.extension().string();
+            for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            size_t patched = 0;
+            bool ok = false;
+            if (ext == ".ips") {
+                if (build_id_matches(mod_hex, pf.stem().string()))
+                    ok = apply_ips_file(pf, m->image, patched);
+            } else if (ext == ".pchtxt") {
+                ok = apply_pchtxt_file(pf, mod_hex, m->image, patched);
+            }
+            if (ok) {
+                log("nce: applied ExeFS patch %s to %s (%zu bytes)", pf.string().c_str(), m->name.c_str(), patched);
+            }
+        }
+    }
+}
+
+}  // namespace
+#endif
+
 void boot() {
     if (const char* t = std::getenv("NX_TRACE")) g_trace = *t == '1';
     if (plat::setting("trace") == "1") g_trace = true;
@@ -241,6 +471,8 @@ void boot() {
                   have.c_str(), want);
         }
     }
+
+    apply_exefs_patches(nso);
 
     g_main = &nso[0]->info, g_sdk = &nso[1]->info;
     std::vector<const ModuleInfo*> mods;

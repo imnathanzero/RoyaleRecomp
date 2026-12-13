@@ -79,6 +79,7 @@ void release_touch(const Touch& t, uint64_t now) {
 }
 float g_w = 1, g_h = 1;
 bool g_gamepad = false;  // the last input came from a controller: the drawn touch controls hide
+std::atomic<int32_t> g_gamepad_device_id{-1};  // last physical controller InputDevice id (for rumble)
 uint64_t g_last_touch_ns = 0;  // the drawn controls dim after kTouchIdleNs without a touch
 constexpr uint64_t kTouchIdleNs = 8'000'000'000;
 
@@ -188,6 +189,10 @@ int32_t on_input(android_app*, AInputEvent* e) {
         uint64_t b = key_to_button(AKeyEvent_getKeyCode(e));
         if (!b) return 0;
         g_gamepad = true;
+        if ((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
+            (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
+            g_gamepad_device_id.store(AInputEvent_getDeviceId(e), std::memory_order_relaxed);
+        }
         if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN)
             g_pad_buttons.buttons |= b;
         else if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP)
@@ -197,22 +202,32 @@ int32_t on_input(android_app*, AInputEvent* e) {
     if (type != AINPUT_EVENT_TYPE_MOTION) return 0;
     if ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
         g_gamepad = true;
-        auto axis = [&](int32_t a) {
-            float v = AMotionEvent_getAxisValue(e, a, 0);
+        g_gamepad_device_id.store(AInputEvent_getDeviceId(e), std::memory_order_relaxed);
+        auto radial_stick = [](float x, float y, int32_t& out_x, int32_t& out_y) {
             constexpr float kDeadzone = 0.12f;
-            if (std::fabs(v) < kDeadzone) return 0;
-            float sign = v > 0 ? 1.f : -1.f;
-            float scaled = (v - sign * kDeadzone) / (1.f - kDeadzone);
-            return int32_t(std::clamp(scaled, -1.f, 1.f) * kStickMax);
+            float mag = std::hypot(x, y);
+            if (mag < kDeadzone) {
+                out_x = 0;
+                out_y = 0;
+                return;
+            }
+            float scaled = std::min(1.0f, (mag - kDeadzone) / (1.0f - kDeadzone));
+            float scale = scaled / mag;
+            out_x = int32_t(std::clamp(x * scale, -1.f, 1.f) * kStickMax);
+            out_y = int32_t(std::clamp(y * scale, -1.f, 1.f) * kStickMax);
         };
-        g_pad_buttons.lx = axis(AMOTION_EVENT_AXIS_X);
-        g_pad_buttons.ly = -axis(AMOTION_EVENT_AXIS_Y);
-        int32_t rx = axis(AMOTION_EVENT_AXIS_Z);
-        if (!rx) rx = axis(AMOTION_EVENT_AXIS_RX);
-        int32_t ry = -axis(AMOTION_EVENT_AXIS_RZ);
-        if (!ry) ry = -axis(AMOTION_EVENT_AXIS_RY);
-        g_pad_buttons.rx = rx;
-        g_pad_buttons.ry = ry;
+        radial_stick(AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0),
+                     -AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0),
+                     g_pad_buttons.lx, g_pad_buttons.ly);
+        float rz_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Z, 0);
+        float rz_y = -AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RZ, 0);
+        float rr_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RX, 0);
+        float rr_y = -AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RY, 0);
+        if (std::hypot(rr_x, rr_y) > std::hypot(rz_x, rz_y)) {
+            radial_stick(rr_x, rr_y, g_pad_buttons.rx, g_pad_buttons.ry);
+        } else {
+            radial_stick(rz_x, rz_y, g_pad_buttons.rx, g_pad_buttons.ry);
+        }
         float hx = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0);
         float hy = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
         g_pad_buttons.buttons &= ~(kLeft | kRight | kUp | kDown | kZL | kZR);
@@ -299,6 +314,96 @@ int32_t on_input(android_app*, AInputEvent* e) {
 bool headless() {  // NX_HEADLESS (platform.h)
     static const bool on = std::getenv("NX_HEADLESS") != nullptr;
     return on;
+}
+
+void set_vibration(float low_amp, float high_amp) {
+    const int32_t dev_id = g_gamepad_device_id.load(std::memory_order_relaxed);
+    if (dev_id < 0) return;
+    android_app* app = android_app_ptr();
+    if (!app || !app->activity || !app->activity->vm) return;
+
+    const float amp = std::clamp(std::max(low_amp, high_amp), 0.0f, 1.0f);
+    const int level = amp < 0.03f ? 0 : std::clamp(int(amp * 255.0f + 0.5f), 1, 255);
+
+    static std::mutex vib_lock;
+    static int last_level = 0;
+    static uint64_t last_ns = 0;
+    const uint64_t now = monotonic_ns();
+    {
+        std::lock_guard lk(vib_lock);
+        if (level == 0 && last_level == 0) return;
+        if (level != 0 && std::abs(level - last_level) < 12 && now < last_ns + 45'000'000ull) return;
+        last_level = level;
+        last_ns = now;
+    }
+
+    JavaVM* vm = app->activity->vm;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return;
+        attached = true;
+    }
+
+    if (jclass input_dev_cls = env->FindClass("android/view/InputDevice")) {
+        if (jmethodID get_dev = env->GetStaticMethodID(input_dev_cls, "getDevice", "(I)Landroid/view/InputDevice;")) {
+            if (jobject dev = env->CallStaticObjectMethod(input_dev_cls, get_dev, jint(dev_id))) {
+                jobject vibrator = nullptr;
+                // Prefer API 31+ InputDevice.getVibratorManager().getDefaultVibrator(), fallback to getVibrator()
+                if (jmethodID get_vm = env->GetMethodID(input_dev_cls, "getVibratorManager",
+                                                        "()Landroid/os/VibratorManager;")) {
+                    if (jobject vmgr = env->CallObjectMethod(dev, get_vm)) {
+                        if (jclass vmgr_cls = env->GetObjectClass(vmgr)) {
+                            if (jmethodID get_def = env->GetMethodID(vmgr_cls, "getDefaultVibrator",
+                                                                     "()Landroid/os/Vibrator;")) {
+                                vibrator = env->CallObjectMethod(vmgr, get_def);
+                            }
+                            env->DeleteLocalRef(vmgr_cls);
+                        }
+                        env->DeleteLocalRef(vmgr);
+                    }
+                }
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                if (!vibrator) {
+                    if (jmethodID get_vib = env->GetMethodID(input_dev_cls, "getVibrator", "()Landroid/os/Vibrator;")) {
+                        vibrator = env->CallObjectMethod(dev, get_vib);
+                    }
+                }
+                if (env->ExceptionCheck()) env->ExceptionClear();
+
+                if (vibrator) {
+                    if (jclass vib_cls = env->GetObjectClass(vibrator)) {
+                        jmethodID has_vib = env->GetMethodID(vib_cls, "hasVibrator", "()Z");
+                        bool supported = has_vib && env->CallBooleanMethod(vibrator, has_vib);
+                        if (supported) {
+                            if (level == 0) {
+                                if (jmethodID cancel = env->GetMethodID(vib_cls, "cancel", "()V"))
+                                    env->CallVoidMethod(vibrator, cancel);
+                            } else if (jclass eff_cls = env->FindClass("android/os/VibrationEffect")) {
+                                jmethodID create = env->GetStaticMethodID(
+                                    eff_cls, "createOneShot", "(JI)Landroid/os/VibrationEffect;");
+                                jmethodID vib_m = env->GetMethodID(
+                                    vib_cls, "vibrate", "(Landroid/os/VibrationEffect;)V");
+                                if (create && vib_m) {
+                                    if (jobject eff = env->CallStaticObjectMethod(eff_cls, create, jlong(120), jint(level))) {
+                                        env->CallVoidMethod(vibrator, vib_m, eff);
+                                        env->DeleteLocalRef(eff);
+                                    }
+                                }
+                                env->DeleteLocalRef(eff_cls);
+                            }
+                        }
+                        env->DeleteLocalRef(vib_cls);
+                    }
+                    env->DeleteLocalRef(vibrator);
+                }
+                env->DeleteLocalRef(dev);
+            }
+        }
+        env->DeleteLocalRef(input_dev_cls);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) vm->DetachCurrentThread();
 }
 
 void read_pad(PadState& p) {

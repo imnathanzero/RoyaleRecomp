@@ -308,6 +308,7 @@ void release_window(void* w) { ANativeWindow_release(static_cast<ANativeWindow*>
 uint64_t window_generation() { return g_window_gen; }
 
 ANativeWindow* android_window() { return g_window.load(); }  // platform_android.h
+android_app* android_app_ptr() { return g_app; }             // platform_android.h
 
 bool window_minimized() { return !g_visible || !g_window; }
 

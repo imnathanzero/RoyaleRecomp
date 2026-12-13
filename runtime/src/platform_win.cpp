@@ -283,6 +283,8 @@ void read_pad(PadState& p) {
     input_script(p);  // NX_INPUT_SCRIPT (input_script.cpp): unattended runs
 }
 
+void set_vibration(float, float) {}
+
 // ---- audio: XAudio2 -------------------------------------------------------------------------------------------
 
 namespace {

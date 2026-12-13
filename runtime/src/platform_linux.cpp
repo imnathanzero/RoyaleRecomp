@@ -349,6 +349,8 @@ void read_pad(PadState& p) {
     input_script(p);
 }
 
+void set_vibration(float, float) {}
+
 // ---- audio: SDL3 stream, s16 stereo 48 kHz, fed from the queue of submitted buffers ----------------------------
 
 namespace {

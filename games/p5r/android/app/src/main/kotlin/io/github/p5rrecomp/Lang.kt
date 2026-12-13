@@ -296,10 +296,6 @@ object Lang {
         put("Touch camera sensitivity", "Sensibilité de la caméra tactile", "Empfindlichkeit der Touch-Kamera",
                 "Sensibilità camera touch", "Sensibilidade da câmera", "タッチカメラ感度", "터치 카메라 감도",
                 "触屏视角灵敏度", "觸控視角靈敏度")
-        put("Translation / CPK mod", "Traduction / Mod CPK", "Übersetzung / CPK-Mod", "Traduzione / Mod CPK",
-                "Tradução / Mod CPK", "翻訳 / CPK MOD", "번역 / CPK 모드", "汉化 / CPK 模组", "翻譯 / CPK 模組")
-        put("Import CPK", "Importer CPK", "CPK importieren", "Importa CPK", "Importar CPK", "CPKをインポート",
-                "CPK 가져오기", "导入 CPK", "匯入 CPK")
         put("GPU driver: system", "Pilote GPU : système", "GPU-Treiber: System", "Driver GPU: sistema",
                 "Driver de GPU: sistema", "GPUドライバ：システム", "GPU 드라이버: 시스템", "GPU 驱动：系统默认",
                 "GPU 驅動：系統預設")
@@ -326,18 +322,6 @@ object Lang {
         put("Driver import failed", "Échec de l'importation du pilote", "Treiberimport fehlgeschlagen",
                 "Importazione driver non riuscita", "Falha ao importar o driver", "ドライバのインポートに失敗しました",
                 "드라이버 가져오기 실패", "驱动导入失败", "驅動匯入失敗")
-        put("Translation installed to mods/translation/ (as PATCH1.CPK)",
-                "Traduction installée dans mods/translation/ (PATCH1.CPK)",
-                "Übersetzung in mods/translation/ installiert (PATCH1.CPK)",
-                "Traduzione installata in mods/translation/ (PATCH1.CPK)",
-                "Tradução instalada em mods/translation/ (PATCH1.CPK)",
-                "翻訳を mods/translation/ (PATCH1.CPK) にインストールしました",
-                "번역이 mods/translation/ (PATCH1.CPK)에 설치되었습니다",
-                "翻译已安装至 mods/translation/（PATCH1.CPK）",
-                "翻譯已安裝至 mods/translation/（PATCH1.CPK）")
-        put("Error importing CPK: %s", "Erreur lors de l'importation du CPK : %s", "Fehler beim CPK-Import: %s",
-                "Errore nell'importazione del CPK: %s", "Erro ao importar CPK: %s", "CPKのインポートエラー：%s",
-                "CPK 가져오기 오류: %s", "导入 CPK 出错：%s", "匯入 CPK 發生錯誤：%s")
         put("Debug logs", "Journaux de débogage", "Debug-Protokolle", "Log di debug", "Registros de depuração",
                 "デバッグログ", "디버그 로그", "调试日志", "除錯日誌")
         put("Export logs", "Exporter les journaux", "Protokolle exportieren", "Esporta log", "Exportar registros",
@@ -358,8 +342,6 @@ object Lang {
         put("Importing driver...", "Importation du pilote...", "Treiber wird importiert...",
                 "Importazione del driver...", "Importando driver...", "ドライバをインポート中…", "드라이버 가져오는 중...",
                 "正在导入驱动…", "正在匯入驅動…")
-        put("Importing CPK...", "Importation du CPK...", "CPK wird importiert...", "Importazione del CPK...",
-                "Importando CPK...", "CPKをインポート中…", "CPK 가져오는 중...", "正在导入 CPK…", "正在匯入 CPK…")
         put("Exporting saves...", "Exportation des sauvegardes...", "Spielstände werden exportiert...",
                 "Esportazione dei salvataggi...", "Exportando jogos salvos...", "セーブデータをエクスポート中…",
                 "저장 데이터 내보내는 중...", "正在导出存档…", "正在匯出存檔…")
@@ -398,8 +380,6 @@ object Lang {
                 "ゲームファイル", "게임 파일", "游戏文件", "遊戲檔案")
         put("Shortcut", "Raccourci", "Verknüpfung", "Scorciatoia", "Atalho",
                 "ショートカット", "바로가기", "快捷方式", "捷徑")
-        put("Saves and mods", "Sauvegardes et mods", "Spielstände und Mods", "Salvataggi e mod",
-                "Jogos salvos e mods", "セーブとMOD", "저장 및 모드", "存档与模组", "存檔與模組")
         put("System and tools", "Système et outils", "System und Werkzeuge", "Sistema e strumenti",
                 "Sistema e ferramentas", "システムとツール", "시스템 및 도구", "系统与工具", "系統與工具")
         put("Graphics and performance", "Graphismes et performances", "Grafik und Leistung", "Grafica e prestazioni",
@@ -475,14 +455,6 @@ object Lang {
                 "Ainda sem jogos salvos", "セーブデータなし", "저장 데이터 없음", "暂无存档", "尚無存檔")
         put("%d save slots", "%d emplacements", "%d Spielstände", "%d slot di salvataggio",
                 "%d espaços salvos", "セーブスロット %d 件", "저장 슬롯 %d개", "%d 个存档位", "%d 個存檔位")
-        put("Installed (PATCH1.CPK)", "Installé (PATCH1.CPK)", "Installiert (PATCH1.CPK)",
-                "Installato (PATCH1.CPK)", "Instalado (PATCH1.CPK)", "インストール済み (PATCH1.CPK)",
-                "설치됨 (PATCH1.CPK)", "已安装 (PATCH1.CPK)", "已安裝 (PATCH1.CPK)")
-        put("Not installed", "Non installé", "Nicht installiert", "Non installato", "Não instalado",
-                "未インストール", "설치되지 않음", "未安装", "未安裝")
-        put("CPK mod removed", "Mod CPK retiré", "CPK-Mod entfernt", "Mod CPK rimossa",
-                "Mod CPK removido", "CPK MODを削除しました", "CPK 모드가 제거되었습니다",
-                "已移除 CPK 模组", "已移除 CPK 模組")
         put("Processing keys…", "Vérification des clés…", "Schlüssel werden geprüft…",
                 "Verifica delle chiavi…", "Verificando chaves…", "キーを確認中…",
                 "키 확인 중…", "正在验证密钥…", "正在驗證金鑰…")

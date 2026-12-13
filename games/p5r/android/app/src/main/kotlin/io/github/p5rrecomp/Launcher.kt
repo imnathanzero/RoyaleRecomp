@@ -328,8 +328,6 @@ class Launcher : ComponentActivity() {
     private var hasCustomDriver by mutableStateOf(false)
     private var savesSubtitle by mutableStateOf("")
     private var hasSaves by mutableStateOf(false)
-    private var cpkSubtitle by mutableStateOf("")
-    private var hasCpkMod by mutableStateOf(false)
 
     private var busyMessage by mutableStateOf<String?>(null)
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
@@ -349,9 +347,6 @@ class Launcher : ComponentActivity() {
     }
     private val pickDriverLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { importDriver(it) }
-    }
-    private val pickCpkLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == RESULT_OK) res.data?.data?.let { importCpk(it) }
     }
     private val pickZipLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { importSaves(it, isZip = true) }
@@ -420,8 +415,6 @@ class Launcher : ComponentActivity() {
         val have = id.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
         return if (have in KNOWN_BUILDS) null else have
     }
-
-    private fun cpkModFile(): File = File(dataDir(), "mods/translation/romfs/CPK/PATCH1.CPK")
 
     private fun displayName(uri: Uri): String {
         try {
@@ -1132,7 +1125,7 @@ class Launcher : ComponentActivity() {
                     3 -> {
                         item {
                             SectionSubheading(
-                                text = t("Partidas y mods", "Saves and mods"),
+                                text = t("Partidas guardadas", "Saves"),
                                 topPadding = 6.dp
                             )
                         }
@@ -1150,23 +1143,7 @@ class Launcher : ComponentActivity() {
                                     if (!hasAccess()) askAccess() else exportSaves()
                                 },
                                 index = 0,
-                                count = 2
-                            )
-                        }
-                        item(key = "cpk_card") {
-                            ActionItemCard(
-                                title = t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
-                                subtitle = cpkSubtitle,
-                                primaryLabel = t("Importar CPK", "Import CPK"),
-                                onPrimaryClick = {
-                                    if (!hasAccess()) askAccess()
-                                    else pickCpkLauncher.launch(openDocIntent("*/*"))
-                                },
-                                secondaryLabel = t("Quitar", "Remove"),
-                                secondaryEnabled = storageGranted && hasCpkMod,
-                                onSecondaryClick = { removeCpk() },
-                                index = 1,
-                                count = 2
+                                count = 1
                             )
                         }
                         item { SectionSubheading(t("Sistema y herramientas", "System and tools")) }
@@ -1349,7 +1326,6 @@ class Launcher : ComponentActivity() {
             val anySaveFiles = if (access && saveDir.isDirectory) {
                 (saveDir.listFiles()?.any { it.isFile || (it.isDirectory && !(it.listFiles().isNullOrEmpty())) }) == true
             } else false
-            val cpkInstalled = access && cpkModFile().isFile
 
             runOnUiThread {
                 if (refreshGen.get() != gen || isFinishing || isDestroyed) return@runOnUiThread
@@ -1359,12 +1335,6 @@ class Launcher : ComponentActivity() {
                     !anySaveFiles -> t("Sin partidas todavía", "No saves yet")
                     slotCount > 0 -> Lang.f("%d ranuras", "%d save slots", slotCount)
                     else -> t("solo ajustes del sistema", "system settings only")
-                }
-                hasCpkMod = cpkInstalled
-                cpkSubtitle = if (cpkInstalled) {
-                    t("Instalado (PATCH1.CPK)", "Installed (PATCH1.CPK)")
-                } else {
-                    t("No instalado", "Not installed")
                 }
 
                 var ready = false
@@ -1675,13 +1645,6 @@ class Launcher : ComponentActivity() {
         notifySnack(t("Driver del sistema activado", "System driver restored"))
     }
 
-    private fun removeCpk() {
-        val f = cpkModFile()
-        if (f.exists()) f.delete()
-        refresh()
-        notifySnack(t("Mod CPK eliminado", "CPK mod removed"))
-    }
-
     private fun copyStream(inp: InputStream, dest: File) {
         FileOutputStream(dest).use { out ->
             val buf = ByteArray(65536)
@@ -1764,38 +1727,6 @@ class Launcher : ComponentActivity() {
                 runOnUiThread {
                     busyMessage = null
                     tell(t("No se pudo importar el driver", "Driver import failed"), safeErr(e))
-                }
-            }
-        }.start()
-    }
-
-    private fun importCpk(uri: Uri) {
-        busyMessage = t("Importando CPK...", "Importing CPK...")
-        Thread {
-            try {
-                val cpkDir = File(dataDir(), "mods/translation/romfs/CPK")
-                if (!cpkDir.exists()) cpkDir.mkdirs()
-                val dest = File(cpkDir, "PATCH1.CPK")
-                val inp = contentResolver.openInputStream(uri)
-                    ?: throw IOException(t("No se pudo abrir el archivo seleccionado", "Cannot open selected game file"))
-                inp.use { copyStream(it, dest) }
-                runOnUiThread {
-                    busyMessage = null
-                    refresh()
-                    notifySnack(
-                        t(
-                            "Traducción instalada en mods/translation/ (PATCH1.CPK)",
-                            "Translation installed to mods/translation/ (as PATCH1.CPK)"
-                        )
-                    )
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    busyMessage = null
-                    tell(
-                        t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
-                        Lang.f("Error al importar CPK: %s", "Error importing CPK: %s", safeErr(e))
-                    )
                 }
             }
         }.start()

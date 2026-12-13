@@ -32,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +45,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -737,6 +741,144 @@ fun ExpressivePrimaryButton(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun ModPackageCard(
+    mod: ModManager.ModItem,
+    priorityRank: Int,
+    index: Int,
+    count: Int,
+    enabled: Boolean,
+    pendingReload: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    val ext = LocalP5rColors.current
+    val meta = mod.metaLine()
+    SegmentedItemCard(index = index, count = count) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "#$priorityRank  ${mod.displayName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (enabled && mod.enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            ext.disabledText
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    when {
+                        !mod.enabled -> Unit
+                        mod.totalModFiles == 0 -> StatusPill(
+                            text = "Empty",
+                            tone = StatusTone.WARNING
+                        )
+                        mod.verifiedLoadedLastRun && !pendingReload -> StatusPill(
+                            text = "Loaded",
+                            tone = StatusTone.READY
+                        )
+                        else -> StatusPill(
+                            text = "Active",
+                            tone = StatusTone.WORKING
+                        )
+                    }
+                }
+                if (!meta.isNullOrEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = mod.summaryLine(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (mod.enabled) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        ext.disabledText
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (count > 1) {
+                IconButton(
+                    onClick = onMoveUp,
+                    enabled = enabled && canMoveUp,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Raise priority for ${mod.displayName}",
+                        tint = if (enabled && canMoveUp) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            ext.disabledText.copy(alpha = 0.45f)
+                        }
+                    )
+                }
+                IconButton(
+                    onClick = onMoveDown,
+                    enabled = enabled && canMoveDown,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Lower priority for ${mod.displayName}",
+                        tint = if (enabled && canMoveDown) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            ext.disabledText.copy(alpha = 0.45f)
+                        }
+                    )
+                }
+            }
+            Switch(
+                checked = mod.enabled,
+                onCheckedChange = { if (enabled) onToggle(it) },
+                enabled = enabled,
+                thumbContent = if (mod.enabled) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize)
+                        )
+                    }
+                } else null,
+                modifier = Modifier.semantics {
+                    contentDescription = if (mod.enabled) {
+                        "Disable mod ${mod.displayName}"
+                    } else {
+                        "Enable mod ${mod.displayName}"
+                    }
+                }
+            )
+        }
     }
 }
 

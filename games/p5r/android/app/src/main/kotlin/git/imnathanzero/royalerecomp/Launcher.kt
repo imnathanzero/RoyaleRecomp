@@ -56,10 +56,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.DisplaySettings
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Tune
@@ -322,6 +324,10 @@ class Launcher : ComponentActivity() {
     private var hasCustomDriver by mutableStateOf(false)
     private var savesSubtitle by mutableStateOf("")
     private var hasSaves by mutableStateOf(false)
+    private var modList by mutableStateOf<List<ModManager.ModItem>>(emptyList())
+    private var modLastRun by mutableStateOf<ModManager.LoadedRuntimeReport?>(null)
+    private var modsModifiedSinceRun by mutableStateOf(false)
+    private var isScanningMods by mutableStateOf(false)
 
     private var busyMessage by mutableStateOf<String?>(null)
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
@@ -347,6 +353,9 @@ class Launcher : ComponentActivity() {
     }
     private val pickFolderLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { importSaves(it, isZip = false) }
+    }
+    private val pickModZipLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) res.data?.data?.let { importModZip(it) }
     }
     private val prepareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refresh()
@@ -485,6 +494,11 @@ class Launcher : ComponentActivity() {
                     "Controls",
                     Icons.Filled.SportsEsports,
                     Icons.Outlined.SportsEsports
+                ),
+                NavDestination(
+                    "Mods",
+                    Icons.Filled.Extension,
+                    Icons.Outlined.Extension
                 ),
                 NavDestination(
                     "Data",
@@ -956,7 +970,7 @@ class Launcher : ComponentActivity() {
 
         HorizontalPager(
             state = pagerState,
-            beyondViewportPageCount = 3,
+            beyondViewportPageCount = 4,
             modifier = modifier.clipToBounds()
         ) { tab ->
             val listState = rememberLazyListState()
@@ -1104,6 +1118,105 @@ class Launcher : ComponentActivity() {
                         }
                     }
                     3 -> {
+                        if (!storageGranted) {
+                            item(key = "mods_perm") { PermissionBannerCard() }
+                        }
+                        item {
+                            SectionSubheading(
+                                text = "Modloader (Experimental)",
+                                topPadding = if (storageGranted) 6.dp else 12.dp
+                            )
+                        }
+                        val enabledMods = modList.count { it.enabled }
+                        val activeLooseCpk = modList.filter { it.enabled }.sumOf { it.looseCpkFiles }
+                        val activeRomfs = modList.filter { it.enabled }.sumOf { it.romfsFiles }
+                        val activeExefs = modList.filter { it.enabled }.sumOf { it.exefsPatches }
+                        val summaryTitle = when {
+                            !storageGranted -> "Storage access required"
+                            isScanningMods && modList.isEmpty() -> "Scanning mods folder..."
+                            modList.isEmpty() -> "No mods installed"
+                            else -> "$enabledMods of ${modList.size} mods enabled"
+                        }
+                        val summarySub = when {
+                            !storageGranted -> "Grant all-files access to scan Internal storage/$DATA/mods/"
+                            isScanningMods && modList.isEmpty() -> "Checking Internal storage/$DATA/mods/"
+                            modList.isEmpty() ->
+                                "Drop experimental Aemulus loose-file packages, Reloaded-II CPK mods, RomFS overlays, or ExeFS patches into Internal storage/$DATA/mods/<ModName>/"
+                            else -> {
+                                val counts = buildList {
+                                    if (activeLooseCpk > 0) add("$activeLooseCpk Aemulus CPK files")
+                                    if (activeRomfs > 0) add("$activeRomfs RomFS files")
+                                    if (activeExefs > 0) add("$activeExefs ExeFS patches")
+                                    if (isEmpty()) add("0 active override files")
+                                }.joinToString(" · ")
+                                val runNote = when {
+                                    modsModifiedSinceRun -> "Changes apply on next launch"
+                                    modLastRun != null ->
+                                        "Last launch verified ${modLastRun!!.enabledModsCount} active (${modLastRun!!.activeCpkOverrides} CPK overrides)"
+                                    else -> "Ready for next game launch"
+                                }
+                                "$counts · $runNote"
+                            }
+                        }
+                        val overviewCardCount = if (modList.isNotEmpty()) 2 else 1
+                        item(key = "mods_overview") {
+                            ActionItemCard(
+                                title = summaryTitle,
+                                subtitle = summarySub,
+                                primaryLabel = "Import .zip",
+                                primaryEnabled = storageGranted && !isScanningMods,
+                                onPrimaryClick = {
+                                    if (!hasAccess()) askAccess()
+                                    else pickModZipLauncher.launch(openDocIntent("*/*"))
+                                },
+                                secondaryLabel = "Refresh",
+                                secondaryEnabled = storageGranted && !isScanningMods,
+                                onSecondaryClick = { refresh() },
+                                index = 0,
+                                count = overviewCardCount
+                            )
+                        }
+                        if (modList.isNotEmpty()) {
+                            val allOn = enabledMods == modList.size
+                            val anyOn = enabledMods > 0
+                            item(key = "mods_bulk_toggle") {
+                                ActionItemCard(
+                                    title = "Quick toggle",
+                                    subtitle = "Folder: Internal storage/$DATA/mods/",
+                                    primaryLabel = "Enable all",
+                                    primaryEnabled = storageGranted && !allOn,
+                                    primaryTonal = false,
+                                    onPrimaryClick = { setAllMods(true) },
+                                    secondaryLabel = "Disable all",
+                                    secondaryEnabled = storageGranted && anyOn,
+                                    onSecondaryClick = { setAllMods(false) },
+                                    index = 1,
+                                    count = overviewCardCount
+                                )
+                            }
+                            item {
+                                SectionSubheading("Load order (top overrides bottom)")
+                            }
+                            modList.forEachIndexed { idx, mod ->
+                                item(key = "mod_${mod.id}") {
+                                    ModPackageCard(
+                                        mod = mod,
+                                        priorityRank = idx + 1,
+                                        index = idx,
+                                        count = modList.size,
+                                        enabled = storageGranted,
+                                        pendingReload = modsModifiedSinceRun,
+                                        canMoveUp = idx > 0,
+                                        canMoveDown = idx < modList.lastIndex,
+                                        onToggle = { on -> toggleMod(mod.id, on) },
+                                        onMoveUp = { moveMod(idx, -1) },
+                                        onMoveDown = { moveMod(idx, +1) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    4 -> {
                         item {
                             SectionSubheading(
                                 text = "Saves",
@@ -1287,12 +1400,20 @@ class Launcher : ComponentActivity() {
         gameSubtitle = if (gameUri() != null && gn.isNotEmpty()) gn else "Not selected"
         keysSubtitle = if (hasKeys()) "Installed" else "Missing"
         showDriver()
+        if (access) isScanningMods = true
+        else {
+            modList = emptyList()
+            modLastRun = null
+            modsModifiedSinceRun = false
+            isScanningMods = false
+        }
 
         Thread {
             val readable = if (gameUri() != null) checkGameReadableBlocking() else false
             val isPrep = if (access && gameUri() != null) prepared() else false
             val dataPresent = if (access) hasData() else false
             val badBuild = if (access && dataPresent) wrongBuild() else null
+            val modSnap = if (access) ModManager.scan() else null
             val saveDir = SaveFiles.saveDir()
             val slotCount = if (access && saveDir.isDirectory) {
                 saveDir.listFiles()?.count { it.isDirectory && it.name.startsWith("DATA") } ?: 0
@@ -1305,6 +1426,12 @@ class Launcher : ComponentActivity() {
                 if (refreshGen.get() != gen || isFinishing || isDestroyed) return@runOnUiThread
                 gameReadableState = readable
                 hasSaves = anySaveFiles
+                isScanningMods = false
+                if (modSnap != null) {
+                    modList = modSnap.mods
+                    modLastRun = modSnap.lastRun
+                    modsModifiedSinceRun = modSnap.manifestModifiedAfterRun
+                }
                 savesSubtitle = when {
                     !anySaveFiles -> "No saves yet"
                     slotCount > 0 -> Lang.f("%d save slots", slotCount)
@@ -1668,6 +1795,88 @@ class Launcher : ComponentActivity() {
                 runOnUiThread {
                     busyMessage = null
                     tell("Driver import failed", safeErr(e))
+                }
+            }
+        }.start()
+    }
+
+    private fun toggleMod(id: String, enabled: Boolean) {
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        val updated = ModManager.setEnabled(modList, id, enabled)
+        modList = updated
+        modsModifiedSinceRun = true
+        if (!ModManager.writeManifest(updated)) {
+            tell("Modloader", "Could not save Internal storage/$DATA/mods/mods.txt.")
+        }
+    }
+
+    private fun setAllMods(enabled: Boolean) {
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        val updated = ModManager.setAllEnabled(modList, enabled)
+        modList = updated
+        modsModifiedSinceRun = true
+        if (ModManager.writeManifest(updated)) {
+            notifySnack(if (enabled) "Enabled all mods" else "Disabled all mods")
+        } else {
+            tell("Modloader", "Could not save Internal storage/$DATA/mods/mods.txt.")
+        }
+    }
+
+    private fun moveMod(index: Int, delta: Int) {
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        val updated = ModManager.movePriority(modList, index, delta)
+        if (updated === modList) return
+        modList = updated
+        modsModifiedSinceRun = true
+        ModManager.writeManifest(updated)
+    }
+
+    private fun importModZip(uri: Uri) {
+        val name = displayName(uri).ifBlank { "ImportedMod.zip" }
+        busyMessage = "Importing mod..."
+        Thread {
+            try {
+                val folderName = ModManager.importZip(
+                    inputFn = { contentResolver.openInputStream(uri) },
+                    zipDisplayName = name
+                )
+                val snap = ModManager.scan()
+                // Place newly imported mod at priority #1 and write manifest
+                val imported = snap.mods.firstOrNull { it.id == folderName }
+                val reordered = if (imported != null) {
+                    listOf(imported.copy(enabled = true)) + snap.mods.filter { it.id != folderName }
+                } else {
+                    snap.mods
+                }
+                ModManager.writeManifest(reordered)
+                runOnUiThread {
+                    busyMessage = null
+                    modList = reordered
+                    modsModifiedSinceRun = true
+                    val filesCount = imported?.totalModFiles ?: 0
+                    if (filesCount > 0) {
+                        notifySnack("Imported mod: ${imported?.displayName ?: folderName} ($filesCount files)")
+                    } else {
+                        tell(
+                            "Mod imported",
+                            "Extracted to Internal storage/$DATA/mods/$folderName, " +
+                                "but no recognized P5R CPK, RomFS, or ExeFS files were detected inside."
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    busyMessage = null
+                    tell("Import mod", safeErr(e))
                 }
             }
         }.start()

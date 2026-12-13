@@ -209,12 +209,18 @@ void read_mod_metadata(ModEntry& m) {
 
 void collect_loose_tree(const fs::path& base_dir, const std::string& prefix_rel,
                         bool under_explicit_cpk_bind, const std::string& mod_id,
-                        std::vector<LooseFile>& out) {
+                        std::vector<LooseFile>& out,
+                        std::vector<fs::path>* out_cpks = nullptr) {
     std::error_code ec;
     if (!fs::is_directory(base_dir, ec)) return;
     for (auto it = fs::recursive_directory_iterator(base_dir, fs::directory_options::skip_permission_denied, ec);
          it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (ec || !it->is_regular_file(ec)) continue;
+        std::string ext = to_lower_ascii(to_utf8(it->path().extension()));
+        if (ext == ".cpk") {
+            if (out_cpks) out_cpks->push_back(it->path());
+            continue;
+        }
         fs::path rel_p = fs::relative(it->path(), base_dir, ec);
         if (ec || rel_p.empty()) continue;
         std::string rel = to_utf8(rel_p);
@@ -228,20 +234,27 @@ void collect_loose_tree(const fs::path& base_dir, const std::string& prefix_rel,
 }
 
 void scan_cpk_container_dir(const fs::path& cpk_dir, const std::string& mod_id,
-                            std::vector<LooseFile>& out_loose) {
+                            std::vector<LooseFile>& out_loose,
+                            std::vector<fs::path>* out_cpks = nullptr) {
     std::error_code ec;
     if (!fs::is_directory(cpk_dir, ec)) return;
     for (const auto& sub : fs::directory_iterator(cpk_dir, ec)) {
+        if (sub.is_regular_file(ec)) {
+            if (to_lower_ascii(to_utf8(sub.path().extension())) == ".cpk" && out_cpks) {
+                out_cpks->push_back(sub.path());
+            }
+            continue;
+        }
         if (!sub.is_directory(ec)) continue;
         std::string sub_name = to_utf8(sub.path().filename());
         if (sub_name.empty() || sub_name[0] == '.') continue;
         std::string up = to_upper_ascii(sub_name);
         if (is_cpk_bind_root(up)) {
             // e.g. CPK/BASE/... or CPK/EN/... -> keep the bind root prefix
-            collect_loose_tree(sub.path(), up, true, mod_id, out_loose);
+            collect_loose_tree(sub.path(), up, true, mod_id, out_loose, out_cpks);
         } else {
             // e.g. CPK/ALL_USEU.CPK/... or CPK/MyCustomBind/... -> strip container folder name
-            collect_loose_tree(sub.path(), "", true, mod_id, out_loose);
+            collect_loose_tree(sub.path(), "", true, mod_id, out_loose, out_cpks);
         }
     }
 }
@@ -272,15 +285,15 @@ void scan_p5r_output_dir(const fs::path& dir, ModEntry& m) {
         }
         if (!entry.is_directory(ec)) continue;
         if (lo == "bind") {
-            collect_loose_tree(entry.path(), "", true, m.id, m.loose_cpk_files);
+            collect_loose_tree(entry.path(), "", true, m.id, m.loose_cpk_files, &m.mod_cpks);
         } else if (lo == "exefs" || lo == "exefs_patches") {
             collect_exefs_dir(entry.path(), m.exefs_patches);
         } else if (lo == "romfs") {
             m.romfs_roots.push_back(entry.path());
         } else if (up == "CPK") {
-            scan_cpk_container_dir(entry.path(), m.id, m.loose_cpk_files);
+            scan_cpk_container_dir(entry.path(), m.id, m.loose_cpk_files, &m.mod_cpks);
         } else if (is_cpk_bind_root(up) || is_p5r_asset_dir(up)) {
-            collect_loose_tree(entry.path(), up, true, m.id, m.loose_cpk_files);
+            collect_loose_tree(entry.path(), up, true, m.id, m.loose_cpk_files, &m.mod_cpks);
         }
     }
 }
@@ -320,7 +333,7 @@ void scan_single_mod(ModEntry& m) {
         }
 
         if (lo == "bind") {
-            collect_loose_tree(child.path(), "", true, m.id, m.loose_cpk_files);
+            collect_loose_tree(child.path(), "", true, m.id, m.loose_cpk_files, &m.mod_cpks);
             continue;
         }
 
@@ -332,11 +345,11 @@ void scan_single_mod(ModEntry& m) {
                 std::string rname = to_utf8(rsub.path().filename());
                 std::string rup = to_upper_ascii(rname);
                 if (rup == "CPK") {
-                    scan_cpk_container_dir(rsub.path(), m.id, m.loose_cpk_files);
+                    scan_cpk_container_dir(rsub.path(), m.id, m.loose_cpk_files, &m.mod_cpks);
                 } else if (rup == "P5R") {
                     scan_p5r_output_dir(rsub.path(), m);
                 } else if (is_cpk_bind_root(rup) || is_p5r_asset_dir(rup)) {
-                    collect_loose_tree(rsub.path(), rup, true, m.id, m.loose_cpk_files);
+                    collect_loose_tree(rsub.path(), rup, true, m.id, m.loose_cpk_files, &m.mod_cpks);
                 }
             }
             continue;
@@ -345,22 +358,26 @@ void scan_single_mod(ModEntry& m) {
         if (lo == "p5ressentials" || lo == "p5rpc.modloader") {
             for (const auto& esub : fs::directory_iterator(child.path(), ec)) {
                 if (esub.is_directory(ec) && to_upper_ascii(to_utf8(esub.path().filename())) == "CPK") {
-                    scan_cpk_container_dir(esub.path(), m.id, m.loose_cpk_files);
+                    scan_cpk_container_dir(esub.path(), m.id, m.loose_cpk_files, &m.mod_cpks);
                 }
             }
             continue;
         }
 
         if (up == "CPK") {
-            // Check if there are packed .cpk files (LayeredFS) AND/OR loose subdirectories (Aemulus)
-            bool has_packed_cpk = false;
+            // Check if there are packed full-replacement CPKs (ALL_USEU/PATCH1) vs mod CPKs & loose subdirs
+            bool has_base_cpk = false;
             for (const auto& csub : fs::directory_iterator(child.path(), ec)) {
                 if (csub.is_regular_file(ec) && to_upper_ascii(to_utf8(csub.path().extension())) == ".CPK") {
-                    has_packed_cpk = true;
+                    std::string fn_up = to_upper_ascii(to_utf8(csub.path().filename()));
+                    if (fn_up == "ALL_USEU.CPK" || fn_up == "ALL_JP.CPK" || fn_up == "ALL_ASIA.CPK" ||
+                        fn_up == "ALL.CPK" || fn_up == "PATCH1.CPK") {
+                        has_base_cpk = true;
+                    }
                 }
             }
-            if (has_packed_cpk) m.romfs_roots.push_back(m.dir);
-            scan_cpk_container_dir(child.path(), m.id, m.loose_cpk_files);
+            if (has_base_cpk) m.romfs_roots.push_back(m.dir);
+            scan_cpk_container_dir(child.path(), m.id, m.loose_cpk_files, &m.mod_cpks);
             continue;
         }
 
@@ -382,6 +399,7 @@ void scan_single_mod(ModEntry& m) {
 
     std::sort(m.exefs_patches.begin(), m.exefs_patches.end());
     std::sort(m.mod_cpks.begin(), m.mod_cpks.end());
+    m.mod_cpks.erase(std::unique(m.mod_cpks.begin(), m.mod_cpks.end()), m.mod_cpks.end());
     std::sort(m.romfs_roots.begin(), m.romfs_roots.end());
     m.romfs_roots.erase(std::unique(m.romfs_roots.begin(), m.romfs_roots.end()), m.romfs_roots.end());
 }

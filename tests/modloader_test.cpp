@@ -190,7 +190,7 @@ int main() {
     nx::modloader::write_loaded_state(tmp, mods, vcpk->loose_override_count(), 0);
     CHECK(fs::is_regular_file(tmp / "mods" / ".loaded.tsv"));
 
-    // 3. Test Aemulus Switch output layout: p5r/bind/ + p5r/mods.cpk
+    // 3. Test Aemulus Switch output layout: p5r/bind/ (including packed *.cpk inside bind/) + p5r/mods.cpk
     {
         fs::path tmp2 = fs::temp_directory_path() / "royalerecomp_p5r_bind_test";
         fs::remove_all(tmp2, ec);
@@ -200,8 +200,10 @@ int main() {
         // Build a real mods.cpk containing BASE/INIT/TABLE.TBL and EN/MSG/M01.BMD (bind/ should override mods.cpk)
         fs::path cpk_src1 = tmp2 / "_src_tbl.bin";
         fs::path cpk_src2 = tmp2 / "_src_m01.bin";
+        fs::path cpk_src3 = tmp2 / "_src_cap.bin";
         write_text(cpk_src1, "MODS_CPK_TABLE_DATA");
         write_text(cpk_src2, "MODS_CPK_OLD_M01");
+        write_text(cpk_src3, "BIND_CAPACITY_CPK_DATA");
         std::vector<nx::modloader::LooseFile> pack_src = {
             {"BASE/INIT", "TABLE.TBL", cpk_src1, 19, "pack"},
             {"EN/MSG", "M01.BMD", cpk_src2, 16, "pack"}
@@ -216,18 +218,33 @@ int main() {
             CHECK(out_cpk.good());
         }
 
+        // Also place a packed .cpk inside p5r/bind/ (like 225_p5r_capacity.cpk)
+        std::vector<nx::modloader::LooseFile> bind_cpk_src = {
+            {"PATCH1/INIT", "CAP.BIN", cpk_src3, 22, "pack2"}
+        };
+        auto packed_bind_cpk = nx::modloader::VirtualCpk::build(nullptr, bind_cpk_src, err);
+        CHECK(packed_bind_cpk != nullptr && err.empty());
+        {
+            std::vector<uint8_t> cpk_bytes(static_cast<size_t>(packed_bind_cpk->size()));
+            CHECK(packed_bind_cpk->read(0, cpk_bytes.data(), cpk_bytes.size()) == cpk_bytes.size());
+            std::ofstream out_cpk(tmp2 / "mods" / "SwitchOutputMod" / "p5r" / "bind" / "225_p5r_capacity.cpk",
+                                 std::ios::binary | std::ios::trunc);
+            out_cpk.write(reinterpret_cast<const char*>(cpk_bytes.data()), static_cast<std::streamsize>(cpk_bytes.size()));
+            CHECK(out_cpk.good());
+        }
+
         auto sw_mods = nx::modloader::scan_all_mods(tmp2);
         CHECK(sw_mods.size() == 1);
         CHECK(sw_mods[0].loose_cpk_files.size() == 1);
-        CHECK(sw_mods[0].mod_cpks.size() == 1);
+        CHECK(sw_mods[0].mod_cpks.size() == 2);
 
         auto merged_vcpk = nx::modloader::VirtualCpk::build(
             nullptr, sw_mods[0].loose_cpk_files, err, sw_mods[0].mod_cpks);
         CHECK(merged_vcpk != nullptr && err.empty());
-        CHECK(merged_vcpk->entry_count() == 2);
+        CHECK(merged_vcpk->entry_count() == 3);
 
         auto sw_rows = parse_virtual_cpk_toc(*merged_vcpk);
-        CHECK(sw_rows.size() == 2);
+        CHECK(sw_rows.size() == 3);
         for (const auto& r : sw_rows) {
             std::string buf(r.comp_size, '\0');
             CHECK(merged_vcpk->read(0x800 + r.rel_off, buf.data(), r.comp_size) == r.comp_size);
@@ -236,6 +253,8 @@ int main() {
                 CHECK(buf == "MODS_CPK_TABLE_DATA");
             } else if (full == "EN/MSG/M01.BMD") {
                 CHECK(buf == "BIND_LOOSE_BMD");
+            } else if (full == "PATCH1/INIT/CAP.BIN") {
+                CHECK(buf == "BIND_CAPACITY_CPK_DATA");
             } else {
                 CHECK(false);
             }

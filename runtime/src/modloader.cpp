@@ -481,7 +481,10 @@ bool parse_base_cpk_entries(const BaseCpkSource& base, std::vector<BaseTocEntry>
     uint64_t toc_off = hrows[0]["TocOffset"].first;
     uint64_t content_off = hrows[0]["ContentOffset"].first;
     if (!toc_off) return false;
-    uint64_t base_off = content_off ? std::min(toc_off, content_off) : toc_off;
+    // CRI CPK FileOffset is relative to the end of the fixed 0x800-byte CPK header
+    // sector even when Align > 0x800 pushes TocOffset to e.g. 0x1000 (CPKMC2.49+).
+    uint64_t raw_base = content_off ? std::min(toc_off, content_off) : toc_off;
+    uint64_t base_off = std::min<uint64_t>(raw_base, 0x800);
 
     uint8_t th[16] = {};
     if (base.read(toc_off, th, 16) != 16 || std::memcmp(th, "TOC ", 4) != 0) return false;
@@ -496,6 +499,17 @@ bool parse_base_cpk_entries(const BaseCpkSource& base, std::vector<BaseTocEntry>
 
     std::vector<std::map<std::string, std::pair<uint64_t, std::string>>> trows;
     if (!parse_table(td, trows)) return false;
+    if (content_off && raw_base > base_off) {
+        uint64_t min_foff = UINT64_MAX;
+        for (auto& r : trows) {
+            if (!r["FileName"].second.empty())
+                min_foff = std::min(min_foff, r["FileOffset"].first);
+        }
+        if (min_foff != UINT64_MAX && base_off + min_foff < content_off &&
+            raw_base + min_foff >= content_off) {
+            base_off = raw_base;
+        }
+    }
     for (auto& r : trows) {
         BaseTocEntry e;
         e.dir = to_upper_ascii(r["DirName"].second);

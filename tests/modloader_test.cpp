@@ -19,6 +19,76 @@ uint32_t be32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 }
 uint64_t be64(const uint8_t* p) { return (uint64_t(be32(p)) << 32) | be32(p + 4); }
+void put_be64(uint8_t* p, uint64_t v) {
+    for (int i = 7; i >= 0; --i) {
+        p[i] = uint8_t(v & 0xFF);
+        v >>= 8;
+    }
+}
+
+// Convert a VirtualCpk-generated archive (TocOffset=0x800) into a 4K-aligned CPKMC layout
+// (TocOffset=0x1000, ContentOffset shifted by +0x800, but TOC FileOffset still anchored to 0x800).
+void convert_cpk_to_4k_toc_align(std::vector<uint8_t>& cpk) {
+    CHECK(cpk.size() > 0x810 && std::memcmp(cpk.data(), "CPK ", 4) == 0);
+    uint8_t* hp = cpk.data() + 16;
+    CHECK(std::memcmp(hp, "@UTF", 4) == 0);
+    size_t h_rows = 8 + be32(hp + 8);
+    size_t h_str = 8 + be32(hp + 12);
+    uint16_t ncols = be16(hp + 24);
+    size_t pos = 32;
+    size_t row_off = h_rows;
+    auto col_sz = [](uint8_t tp) -> size_t {
+        switch (tp) {
+            case 0: case 1: return 1;
+            case 2: case 3: return 2;
+            case 4: case 5: case 8: case 10: return 4;
+            case 6: case 7: case 11: return 8;
+            default: return 0;
+        }
+    };
+    bool patched_toc = false, patched_content = false;
+    for (uint16_t c = 0; c < ncols; ++c) {
+        uint8_t fl = hp[pos++];
+        if (fl == 0) fl = hp[pos++];
+        uint32_t noff = be32(hp + pos);
+        pos += 4;
+        std::string name(reinterpret_cast<const char*>(hp + h_str + noff));
+        uint8_t st = (fl >> 4) & 0xF;
+        uint8_t tp = fl & 0xF;
+        size_t sz = col_sz(tp);
+        CHECK(sz > 0);
+        uint8_t* val_ptr = nullptr;
+        if (st == 3 || st == 7) {
+            val_ptr = hp + pos;
+            pos += sz;
+        } else if (st == 5) {
+            val_ptr = hp + row_off;
+            row_off += sz;
+        }
+        if (val_ptr && sz == 8 && name == "TocOffset") {
+            CHECK(be64(val_ptr) == 0x800);
+            put_be64(val_ptr, 0x1000);
+            patched_toc = true;
+        } else if (val_ptr && sz == 8 && name == "ContentOffset") {
+            put_be64(val_ptr, be64(val_ptr) + 0x800);
+            patched_content = true;
+        }
+    }
+    CHECK(patched_toc && patched_content);
+
+    cpk.insert(cpk.begin() + 0x800, 0x800, 0);
+    CHECK(std::memcmp(cpk.data() + 0x1000, "TOC ", 4) == 0);
+    uint8_t* tp = cpk.data() + 0x1010;
+    CHECK(std::memcmp(tp, "@UTF", 4) == 0);
+    size_t t_rows = 8 + be32(tp + 8);
+    uint16_t row_len = be16(tp + 26);
+    uint32_t nrows = be32(tp + 28);
+    CHECK(row_len == 28);
+    for (uint32_t r = 0; r < nrows; ++r) {
+        uint8_t* foff_ptr = tp + t_rows + size_t(r) * row_len + 16;
+        put_be64(foff_ptr, be64(foff_ptr) + 0x800);
+    }
+}
 uint64_t le64(const uint8_t* p) {
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) v |= uint64_t(p[i]) << (8 * i);
@@ -227,6 +297,8 @@ int main() {
         {
             std::vector<uint8_t> cpk_bytes(static_cast<size_t>(packed_bind_cpk->size()));
             CHECK(packed_bind_cpk->read(0, cpk_bytes.data(), cpk_bytes.size()) == cpk_bytes.size());
+            // Exercise 4K-aligned CPKMC layout (TocOffset=0x1000, FileOffset relative to 0x800)
+            convert_cpk_to_4k_toc_align(cpk_bytes);
             std::ofstream out_cpk(tmp2 / "mods" / "SwitchOutputMod" / "p5r" / "bind" / "225_p5r_capacity.cpk",
                                  std::ios::binary | std::ios::trunc);
             out_cpk.write(reinterpret_cast<const char*>(cpk_bytes.data()), static_cast<std::streamsize>(cpk_bytes.size()));

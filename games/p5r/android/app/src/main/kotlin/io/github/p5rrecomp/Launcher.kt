@@ -246,6 +246,13 @@ class Launcher : ComponentActivity() {
             0, isSwitch = true, switchOnValue = "1"
         ),
         OptionDef(
+            "NX_SKIP_INTRO", "Omitir intro", "Skip intro",
+            listOf("0", "1"), listOf("Desactivado", "Activado"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEs = "Saltar logos iniciales y video de apertura al menú principal",
+            subtitleEn = "Skip startup logos and opening movie to the title screen"
+        ),
+        OptionDef(
             "NX_TOUCH_SHOW", "Controles táctiles", "On-screen controls",
             listOf("1", "0"), listOf("Activados", "Desactivados"), listOf("On", "Off"),
             0, isSwitch = true, switchOnValue = "1",
@@ -1078,7 +1085,7 @@ class Launcher : ComponentActivity() {
                         item { SectionSubheading(t("Gráficos y rendimiento", "Graphics and performance")) }
                         val g2 = listOf(
                             "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
-                            "NX_NO_CROWD", "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
+                            "NX_NO_CROWD", "NX_DISABLE_BLOOM", "NX_SHOW_FPS", "NX_SKIP_INTRO"
                         )
                         g2.forEachIndexed { idx, key ->
                             item(key = key) { OptionCardItem(key, idx, g2.size, enabled = storageGranted) }

@@ -282,6 +282,17 @@ object Lang {
                 "Desativado (mais FPS)", "無効（FPS向上）", "꺼짐 (FPS 향상)", "关闭（更高帧率）", "關閉（更高影格率）")
         put("Post-processing (bloom)", "Post-traitement (bloom)", "Nachbearbeitung (Bloom)", "Post-elaborazione (bloom)",
                 "Pós-processamento (bloom)", "ポストプロセス（ブルーム）", "후처리 (블룸)", "后处理（泛光）", "後製處理（泛光）")
+        put("Skip intro", "Passer l'intro", "Intro überspringen", "Salta intro", "Pular introdução",
+                "イントロをスキップ", "인트로 건너뛰기", "跳过开场动画", "略過開場動畫")
+        put("Skip startup logos and opening movie to the title screen",
+                "Passer les logos et la vidéo d'ouverture jusqu'à l'écran titre",
+                "Startlogos und Eröffnungsvideo bis zum Titelbildschirm überspringen",
+                "Salta loghi iniziali e filmato di apertura fino alla schermata del titolo",
+                "Pular logos iniciais e vídeo de abertura direto para a tela de título",
+                "起動ロゴとオープニングムービーをスキップしてタイトル画面へ移動",
+                "시작 로고와 오프닝 영상을 건너뛰고 타이틀 화면으로 이동",
+                "跳过启动标志和开场动画直接进入标题画面",
+                "略過啟動標誌與開場動畫直接進入標題畫面")
         put("Physical gamepad buttons", "Boutons de manette", "Controller-Tasten", "Pulsanti del controller",
                 "Botões do controle físico", "コントローラー配列", "게임패드 버튼 배열", "手柄按键布局", "手把按鍵配置")
         put("Nintendo (A right, B down)", "Nintendo (A droite, B bas)", "Nintendo (A rechts, B unten)",

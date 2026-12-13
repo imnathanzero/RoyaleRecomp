@@ -85,6 +85,7 @@ void fputs_logged(CPU& c) {
 // NX_P5R_TRACE_INTERVAL=1: the setter's calls are logged.
 uint64_t g_interval_setter = 0;  // the original setter (call(c, it))
 uint64_t g_postprocess = 0;      // the original post-process entry (main+0xfcaa70)
+uint64_t g_game_sequence = 0;    // the original GAME_SEQUENCE update (main+0xcb3b50)
 uint64_t g_main_base = 0;
 constexpr double kTicks = 19.2e6;  // the system tick the engine times its frames with
 
@@ -441,6 +442,39 @@ void postprocess_hook(CPU& c) {
     call(c, g_postprocess);
 }
 
+bool task_running(const char* want) {
+    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    if (!g) return false;
+    int n = 0;
+    for (uint64_t t = ld<uint64_t>(g + 0x2c40); t && n < 400; t = ld<uint64_t>(t + 0x80), n++) {
+        if (name_is(ld<uint64_t>(t + 0x18), ld<uint32_t>(t + 0x20), want)) return true;
+    }
+    return false;
+}
+
+// NX_SKIP_INTRO=1: main+0xcb3b50 is GAME_SEQUENCE's update callback (states 0..17). States 0..6 run
+// save/system init and GAME_SEQ_RES_PROC (which spawns the async 300 MB resrc_cache_load_resident task).
+// Normally State 7 checks [main+0x22c89a0]: 0 runs LOGO_DRAW (which blocks at State 12 until
+// resrc_cache_load_resident finishes) and MOV050.USM; 1 jumps straight to State 12 (TITLE_DRAW).
+// Waiting in State 7 until resident/init loaders finish before setting [main+0x22c89a0]=1 skips all
+// startup notices, network confirm, logos, and opening movie cleanly without racing the resident cache.
+void game_sequence_hook(CPU& c) {
+    static bool skipped = false;
+    if (!skipped && c.x[0]) {
+        const uint64_t work = ld<uint64_t>(c.x[0] + 0x48);
+        if (work && ld<uint32_t>(work) == 7 && ld<uint8_t>(g_main_base + 0x22c89a0) == 0) {
+            if (task_running("resrc_cache_load_resident") || task_running("init_read")) {
+                c.x[0] = 0;
+                return;
+            }
+            st<uint8_t>(g_main_base + 0x22c89a0, 1);
+            skipped = true;
+            log("p5r: skipped startup logos and opening movie (NX_SKIP_INTRO=1)");
+        }
+    }
+    call(c, g_game_sequence);
+}
+
 void cull_job_hook(CPU& c) {
     const uint64_t job = c.x[0], model = ld<uint64_t>(job), states = ld<uint64_t>(job + 8);
     const uint64_t sp = c.x[31];
@@ -586,6 +620,12 @@ void game::after_init() {
                 log("p5r: bloom and glare disabled (NX_DISABLE_BLOOM=1 via main+0xfcaa70)");
             else
                 log("p5r: post-process entry could not be hooked: NX_DISABLE_BLOOM off");
+        }
+        if (env_flag("NX_SKIP_INTRO")) {
+            if ((g_game_sequence = hook_function(m->base + 0xcb3b50, game_sequence_hook)))
+                log("p5r: skip intro enabled (NX_SKIP_INTRO=1 via main+0xcb3b50)");
+            else
+                log("p5r: GAME_SEQUENCE could not be hooked: NX_SKIP_INTRO off");
         }
         if (std::getenv("NX_P5R_CULL_CHECK") && !(g_cull_job = hook_function(m->base + 0xab0f50, cull_job_hook)))
             log("p5r: the culling job could not be hooked: NX_P5R_CULL_CHECK off");

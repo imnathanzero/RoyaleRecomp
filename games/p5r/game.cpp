@@ -425,15 +425,10 @@ int reject_plane(const Planes& pl, const float* b, float* dist = nullptr, float*
     return -1;
 }
 
-// NX_NO_CROWD=1: main+0xaa86e0 allocates a 24-byte CrowdUnitMgr and kicks off an async CriWare CPK read of
-// "resource/resrcCrowdUnit.bin" (stored at [mgr+0x8]). Skipping the load leaves count=0, loader=null, entries=null;
-// main+0xaa8730 checks cbz [mgr+0x8] and immediately returns 1 ("done"), and both main+0xaa96f0 (getter) and
-// main+0xaa9660 (destructor) check count==0 cleanly.
-void crowd_load_hook(CPU& c) {
-    const uint64_t mgr = guest_fn(c, 0xfb7bd0, 24);
-    if (mgr) guest_fn(c, 0xfc60f0, mgr, 24);
-    c.x[0] = mgr;
-}
+// NX_NO_CROWD=1: main+0xaa09e0 is the draw callback of the "field crowd CTRL(NEW)" task, which submits
+// the crowd GFD draw object ([work+0x4d0]) via main+0xf90260 and returns 0. Returning 0 here skips all
+// crowd NPC rendering without leaving null CrowdUnit pointers in CrowdManager or stalling FLD_CROWD_* waits.
+void crowd_draw_hook(CPU& c) { c.x[0] = 0; }
 
 // NX_DISABLE_BLOOM=1: main+0xfcaa70 reads P5R's native post-process feature bytes at [g+0x2500] (bloom) and
 // [g+0x2501] (star glare) before running bloom passes and selecting the composite shader variant. Clearing both
@@ -581,10 +576,10 @@ void game::after_init() {
     if (m && (g_interval_setter = hook_function(m->base + 0x1048ee0, interval_setter_hook))) {
         g_main_base = m->base;
         if (env_flag("NX_NO_CROWD")) {
-            if (hook_function(m->base + 0xaa86e0, crowd_load_hook))
-                log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa86e0)");
+            if (hook_function(m->base + 0xaa09e0, crowd_draw_hook))
+                log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa09e0)");
             else
-                log("p5r: crowd loader could not be hooked: NX_NO_CROWD off");
+                log("p5r: crowd draw callback could not be hooked: NX_NO_CROWD off");
         }
         if (env_flag("NX_DISABLE_BLOOM")) {
             if ((g_postprocess = hook_function(m->base + 0xfcaa70, postprocess_hook)))

@@ -249,16 +249,6 @@ void scan_mods() {
     found.erase(std::unique(found.begin(), found.end()), found.end());
     g_mod_roots = std::move(found);
     for (auto& r : g_mod_roots) log("fs: mod active: %s", r.string().c_str());
-
-    // Crowd removal option (NX_NO_CROWD=1): stub RESRCCROWDUNIT.BIN to prevent crowd spawning
-    if (const char* e = std::getenv("NX_NO_CROWD")) {
-        if (e[0] == '1' || std::strcmp(e, "true") == 0) {
-            log("fs: crowd removal active (NX_NO_CROWD=1): stubbing RESRCCROWDUNIT.BIN");
-            add_virtual_file("resource/resrccrowdunit.bin", "");
-            add_virtual_file("base/resource/resrccrowdunit.bin", "");
-            add_virtual_file("cpk/patch1/base/resource/resrccrowdunit.bin", "");
-        }
-    }
 }
 
 bool safe_rel(const std::string& rel) {  // no ".." part: a mod path never leaves its folder

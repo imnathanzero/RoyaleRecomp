@@ -84,8 +84,14 @@ void fputs_logged(CPU& c) {
 // NX_P5R_AUTO_FPS=0: the target is the cap. NX_P5R_FPS=<5..60>: a fixed target with its own interval, to study.
 // NX_P5R_TRACE_INTERVAL=1: the setter's calls are logged.
 uint64_t g_interval_setter = 0;  // the original setter (call(c, it))
+uint64_t g_postprocess = 0;      // the original post-process entry (main+0xfcaa70)
 uint64_t g_main_base = 0;
 constexpr double kTicks = 19.2e6;  // the system tick the engine times its frames with
+
+bool env_flag(const char* name) {
+    const char* e = std::getenv(name);
+    return e && (e[0] == '1' || std::strcmp(e, "true") == 0);
+}
 
 int target_fps() {
     uint64_t p = ld<uint64_t>(g_main_base + 0x2209f50);
@@ -419,6 +425,27 @@ int reject_plane(const Planes& pl, const float* b, float* dist = nullptr, float*
     return -1;
 }
 
+// NX_NO_CROWD=1: main+0xaa86e0 allocates a 24-byte CrowdUnitMgr and kicks off an async CriWare CPK read of
+// "resource/resrcCrowdUnit.bin" (stored at [mgr+0x8]). Skipping the load leaves count=0, loader=null, entries=null;
+// main+0xaa8730 checks cbz [mgr+0x8] and immediately returns 1 ("done"), and both main+0xaa96f0 (getter) and
+// main+0xaa9660 (destructor) check count==0 cleanly.
+void crowd_load_hook(CPU& c) {
+    const uint64_t mgr = guest_fn(c, 0xfb7bd0, 24);
+    if (mgr) guest_fn(c, 0xfc60f0, mgr, 24);
+    c.x[0] = mgr;
+}
+
+// NX_DISABLE_BLOOM=1: main+0xfcaa70 reads P5R's native post-process feature bytes at [g+0x2500] (bloom) and
+// [g+0x2501] (star glare) before running bloom passes and selecting the composite shader variant. Clearing both
+// right before post-processing runs skips all bloom/glare passes natively while keeping tone mapping intact.
+void postprocess_hook(CPU& c) {
+    if (const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50)) {
+        st<uint8_t>(g + 0x2500, 0);
+        st<uint8_t>(g + 0x2501, 0);
+    }
+    call(c, g_postprocess);
+}
+
 void cull_job_hook(CPU& c) {
     const uint64_t job = c.x[0], model = ld<uint64_t>(job), states = ld<uint64_t>(job + 8);
     const uint64_t sp = c.x[31];
@@ -553,6 +580,18 @@ void game::after_init() {
     const LoadedModule* m = module_at(find_symbol("nnMain"));
     if (m && (g_interval_setter = hook_function(m->base + 0x1048ee0, interval_setter_hook))) {
         g_main_base = m->base;
+        if (env_flag("NX_NO_CROWD")) {
+            if (hook_function(m->base + 0xaa86e0, crowd_load_hook))
+                log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa86e0)");
+            else
+                log("p5r: crowd loader could not be hooked: NX_NO_CROWD off");
+        }
+        if (env_flag("NX_DISABLE_BLOOM")) {
+            if ((g_postprocess = hook_function(m->base + 0xfcaa70, postprocess_hook)))
+                log("p5r: bloom and glare disabled (NX_DISABLE_BLOOM=1 via main+0xfcaa70)");
+            else
+                log("p5r: post-process entry could not be hooked: NX_DISABLE_BLOOM off");
+        }
         if (std::getenv("NX_P5R_CULL_CHECK") && !(g_cull_job = hook_function(m->base + 0xab0f50, cull_job_hook)))
             log("p5r: the culling job could not be hooked: NX_P5R_CULL_CHECK off");
     } else {

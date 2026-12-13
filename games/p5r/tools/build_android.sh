@@ -74,6 +74,11 @@ mkdir -p "$jnilibs" "$out"
 "$llvm/llvm-strip" --strip-unneeded -o "$jnilibs/libp5r.so" "$build/libp5r.so"
 "$llvm/llvm-strip" --strip-unneeded -o "$jnilibs/libp5rimport.so" "$build/libp5rimport.so"
 "$llvm/llvm-strip" --strip-unneeded -o "$jnilibs/libspirvharness.so" "$harness"
+for hook in libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
+    if [ -f "$build/adrenotools/src/hook/$hook" ]; then
+        "$llvm/llvm-strip" --strip-unneeded -o "$jnilibs/$hook" "$build/adrenotools/src/hook/$hook"
+    fi
+done
 
 export ANDROID_HOME="$sdk"
 export ANDROID_SDK_ROOT="$sdk"

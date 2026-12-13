@@ -129,7 +129,9 @@ void perf_hint_frame(int64_t ns) {
     if (!a.ok || ns <= 0) return;
     std::lock_guard lk(g_lock);
     const char* cap = std::getenv("NX_FPS_CAP");
-    int64_t target = cap && std::atoi(cap) > 0 && std::atoi(cap) <= 30 ? 28'000'000 : 16'666'667;
+    // Give Android ADPF ~13-16% proactive headroom before the vsync deadline (28.0 ms for 33.3 ms / 30 fps,
+    // 14.5 ms for 16.7 ms / 60 fps) so the scheduler boosts CPU clocks before dropping a 60 Hz frame.
+    int64_t target = cap && std::atoi(cap) > 0 && std::atoi(cap) <= 30 ? 28'000'000 : 14'500'000;
     if (g_dirty && !g_tids.empty()) {  // a new thread made part of the frame: a session with all of them
         if (g_session) a.close(g_session);
         g_session = a.create(a.get_manager(), g_tids.data(), g_tids.size(), target);

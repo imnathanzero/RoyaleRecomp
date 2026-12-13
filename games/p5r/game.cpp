@@ -15,6 +15,11 @@
 #include <unordered_map>
 #include <vector>
 
+#if NX_NCE && !defined(_WIN32)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 #include <nx/game.h>
 #include <nx/runtime.h>
 
@@ -151,15 +156,19 @@ int min_fps() {
                            v ? "p5r_fps file" : "file removed");
         live = v;
     }
-    return live ? live : g_scene ? scene : g_field_scene ? cap_fps() / 3 : base;
+    // Note: in field scenes, the floor must stay an integer divisor of 30 Hz (10 fps = 3/30 s), never cap_fps()/3 = 20
+    // when cap_fps() == 60 (1/20 s = 1.5 thirtieths, which stalls P5R's discrete cover/point-wait checks).
+    return live ? live : g_scene ? scene : g_field_scene ? 10 : base;
 }
 
 // The target for the frames the device makes, chosen every frame so the game's steps (1 / target each) add up to the
 // real time. A debt (real time minus steps; a frame counts at most the slowest step, 1 / min_fps(), so a load's
 // hitch is not made up) and the expected frame period (smoothed) give the next step: period + debt / 4, as a whole
-// frame rate between min_fps() and the cap. The first version (a half-second window's mean with a dead band)
-// left the target 0.5-1 fps over the device's on the tablet: the game ran at 94-97 % of real time at 15-24 fps and the
-// sound still drifted ahead through a scene. `period`: the frame that just ended, in ticks; `used`: its target.
+// frame rate between min_fps() and the cap.
+// At 60 fps (NX_FPS_CAP=60), calling set_target_fps (main+0xf73740) on every minor 1-2 ms vsync fluctuation resets the
+// engine's frame timer (main+0xf35e6c) and feeds non-divisor targets (31..59) into UI/battle frame counters. Keep
+// gameplay/menus/battles locked to 60 or 30 with hysteresis, and restrict field scenes to exact 1/60 and k/30 steps
+// (60, 30, 15, 10) with hysteresis so dialogue/exploration never ping-pongs 60 <-> 30.
 int paced_target(uint64_t period, int used) {
     const int cap = cap_fps(), lo = min_fps();
     static double debt = 0, expect = 0;
@@ -167,20 +176,49 @@ int paced_target(uint64_t period, int used) {
     const double raw_s = double(period) / kTicks;
     const bool is_slow = raw_s > 1.25 / double(cap);
     slow_streak = is_slow ? (slow_streak + 1) : 0;
-    // Ignore isolated 1-2 frame asset/menu load hitches during field exploration so opening Quick Travel or entering
-    // a room does not falsely step the target frame rate from 30 down to 15 fps for a second.
-    if (g_field_scene && !g_scene && used >= cap && slow_streak > 0 && slow_streak < 3) {
+    // Ignore isolated 1-4 frame asset/menu/shader hitches when running at cap (60 or 30) so brief loads do not drop
+    // target_fps and reset the engine's frame timer.
+    const int hitch_guard = (cap >= 60) ? 5 : 3;
+    if (!g_scene && used >= cap && slow_streak > 0 && slow_streak < hitch_guard) {
         return cap;
     }
     const double r = std::min(raw_s, 1.0 / lo);
-    expect = expect > 0 ? expect + (r - expect) * 0.25 : r;
+    // Recover quickly when frame times return to cap so 60 Hz frames do not linger at target_fps=30 (2x step speed).
+    const double alpha = (used > 0 && used < cap && raw_s <= 1.15 / double(cap)) ? 0.50 : 0.25;
+    expect = expect > 0 ? expect + (r - expect) * alpha : r;
+    if (used > 0 && used < cap && raw_s <= 1.10 / double(cap) && debt > 0) debt *= 0.5;
     if (used > 0) debt = std::clamp(debt + r - 1.0 / used, -0.15, 0.15);
-    if (lo >= cap) debt = 0;  // pinned (outside scenes): a scene does not start by making up for it
+    if (lo >= cap) debt = 0;  // pinned (outside scenes at 30 cap): a scene does not start by making up for it
     const double step = std::max(expect + debt * 0.25, 1.0 / cap);
-    if (g_field_scene && !g_scene) {  // only the cap, a half or a third of it: the nearest step
-        const int a = cap, b = cap / 2, c = cap / 3;
-        const double s = step * cap;  // in steps of the cap
-        return s < 1.5 ? a : s < 2.5 ? b : c;
+
+    if (g_field_scene && !g_scene) {
+        // Only exact Switch/60Hz step divisors: {60, 30, 15, 10} when cap=60, {30, 15, 10} when cap=30, with hysteresis.
+        const double s30 = step * 30.0;  // in 1/30 s units
+        if (cap >= 60) {
+            const double s60 = step * 60.0;
+            const double down60 = (used >= 45) ? 1.65 : 1.35;
+            if (s60 < down60) return 60;
+        }
+        const double down30 = (used >= 22) ? 1.65 : 1.35;
+        if (s30 < down30) return 30;
+        const double down15 = (used >= 13) ? 2.60 : 2.30;
+        return s30 < down15 ? 15 : 10;
+    }
+
+    if (!g_scene && cap >= 60) {
+        // Normal gameplay, menus, palaces, and battles in 60 fps mode: quantize strictly to 60 or 30 with hysteresis
+        // so minor vsync jitter never thrashes main+0xf73740 or feeds non-divisor frame rates into battle/UI timers.
+        if (lo >= 60) return 60;
+        const double s60 = step * 60.0;
+        if (used >= 45) {
+            return (s60 >= 1.65 && slow_streak >= 5) ? 30 : 60;
+        }
+        return (s60 <= 1.35) ? 60 : 30;
+    }
+
+    if (g_scene && cap >= 60 && used >= 55 && step * 60.0 < 1.18) {
+        // Pin steady ~51-60 fps cutscenes/title at 60 to avoid 58<->60 timer-reset micro-stutter while still tracking slower devices.
+        return 60;
     }
     return std::clamp(int(1.0 / step + 0.5), lo, cap);
 }
@@ -394,6 +432,11 @@ void interval_setter_hook(CPU& c) {
     const int now = target_fps();
     int fps = forced_fps();
     const int interval = fps ? std::clamp(60 / fps, 1, 4) : 60 / cap_fps();
+    static bool target_seeded = false;
+    if (!target_seeded && now > 0) {
+        target_seeded = true;
+        if (!fps) fps = cap_fps();
+    }
     if (!fps) fps = !auto_fps() ? cap_fps() : period ? paced_target(period, now) : now;
     if (fps > 0 && now > 0 && now != fps) {
         static int last_logged_fps = 0;
@@ -744,6 +787,65 @@ void cull_job_hook(CPU& c) {
     }
 }
 
+// 60 fps textbox glyph fade fix (main+0xebdc80, patch site main+0xebdd4c..0xebdd94 in v1.0.0 BID 708BCACA873EA32B):
+// Standard P5R dialogue boxes and text fast-forward set char_alpha_step = 0xFF (255), meaning instant 100% opacity on
+// Frame 1 with zero fade and zero horizontal slide (return w0 = 0). At 60 fps, the original integer division
+// `sdiv w20, (raw_step * 30), target_fps` truncated 0xFF to (255 * 30) / 60 = 127 (and truncated raw_step = 1 to 0),
+// causing every "no-fade" (0xFF) textbox character to fade and slide across 3 frames (0 -> 127 -> 254 -> 255) while
+// 30 fps had no fade at all. Snap 0xFF immediately to 0xFF on Frame 1 (matching 30 fps), keep 0 paused at 0, and
+// compute intentional fades (1..254, e.g. 0x20 / 0x34) in floating-point `round(dt * 30.0f * raw_step)` clamped to [1, 255].
+void patch_textbox_fade_step(uint64_t main_base) {
+#if NX_NCE && !defined(_WIN32)
+    if (env_int("NX_P5R_FIX_TEXTBOX_FADE", 1) == 0) return;
+    constexpr uint64_t kFadeSiteOff = 0xebdd4c;
+    const uint64_t site = main_base + kFadeSiteOff;
+    if (ld<uint32_t>(site) != 0x12001e88u ||       // and w8, w20, #0xff
+        ld<uint32_t>(site + 0x04) != 0x528003c9u || // mov w9, #30
+        ld<uint32_t>(site + 0x14) != 0x9402d4d8u || // bl 0xf730c0 (frame_delta_seconds)
+        ld<uint32_t>(site + 0x48) != 0x1a88b128u) { // csel w8, w9, w8, lt
+        log("p5r: textbox fade site main+0x%llx did not match v1.0.0 signature: skipped",
+            (unsigned long long)kFadeSiteOff);
+        return;
+    }
+    static constexpr uint32_t kPatch[19] = {
+        0x12001e88u,  // 0xebdd4c: and   w8, w20, #0xff
+        0x7103fd1fu,  // 0xebdd50: cmp   w8, #0xff
+        0x54000220u,  // 0xebdd54: b.eq  0xebdd98        (0xFF = instant / no fade, matches 30 fps)
+        0x34000208u,  // 0xebdd58: cbz   w8, 0xebdd98    (0x00 = paused fade)
+        0x2a0803f4u,  // 0xebdd5c: mov   w20, w8
+        0x9402d4d8u,  // 0xebdd60: bl    0xf730c0        (s0 = frame_delta_seconds)
+        0x1e220281u,  // 0xebdd64: scvtf s1, w20
+        0x1e27d002u,  // 0xebdd68: fmov  s2, #30.0
+        0x1e220800u,  // 0xebdd6c: fmul  s0, s0, s2
+        0x1e210800u,  // 0xebdd70: fmul  s0, s0, s1
+        0x1e240008u,  // 0xebdd74: fcvtas w8, s0
+        0x7100051fu,  // 0xebdd78: cmp   w8, #1
+        0x1a9fa508u,  // 0xebdd7c: csinc w8, w8, wzr, ge
+        0x52801fe9u,  // 0xebdd80: mov   w9, #0xff
+        0x7103fd1fu,  // 0xebdd84: cmp   w8, #0xff
+        0x1a89b108u,  // 0xebdd88: csel  w8, w8, w9, lt
+        0xd503201fu,  // 0xebdd8c: nop
+        0xd503201fu,  // 0xebdd90: nop
+        0xd503201fu,  // 0xebdd94: nop
+    };
+    const uint64_t ps = uint64_t(sysconf(_SC_PAGESIZE));
+    const uint64_t lo = site & ~(ps - 1);
+    const uint64_t hi = (site + sizeof(kPatch) + ps - 1) & ~(ps - 1);
+    if (mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0 &&
+        mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE) != 0) {
+        log("p5r: mprotect failed for textbox fade fix at main+0x%llx", (unsigned long long)kFadeSiteOff);
+        return;
+    }
+    std::memcpy(reinterpret_cast<void*>(site), kPatch, sizeof(kPatch));
+    mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache(reinterpret_cast<char*>(site), reinterpret_cast<char*>(site + sizeof(kPatch)));
+    log("p5r: patched 60 fps textbox fade step at main+0x%llx (0xFF instant no-fade preserved)",
+        (unsigned long long)kFadeSiteOff);
+#else
+    (void)main_base;
+#endif
+}
+
 }  // namespace
 
 NX_HLE("fputs", fputs_logged);
@@ -787,6 +889,7 @@ void game::after_init() {
     const LoadedModule* m = module_at(find_symbol("nnMain"));
     if (m && (g_interval_setter = hook_function(m->base + 0x1048ee0, interval_setter_hook))) {
         g_main_base = m->base;
+        patch_textbox_fade_step(m->base);
         if (env_flag("NX_NO_CROWD")) {
             if (hook_function(m->base + 0xaa09e0, crowd_draw_hook))
                 log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa09e0)");

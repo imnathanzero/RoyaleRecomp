@@ -1,69 +1,88 @@
 package io.github.p5rrecomp
 
 import android.provider.Settings
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 
 enum class StatusTone {
     READY,
@@ -101,12 +120,16 @@ fun segmentedCardShape(index: Int, count: Int): Shape {
 }
 
 @Composable
-fun SectionSubheading(text: String, modifier: Modifier = Modifier) {
+fun SectionSubheading(
+    text: String,
+    modifier: Modifier = Modifier,
+    topPadding: Dp = 16.dp
+) {
     val ext = LocalP5rColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .padding(start = 2.dp, top = 16.dp, bottom = 6.dp)
+            .padding(start = 2.dp, top = topPadding, bottom = 6.dp)
             .semantics { heading() }
     ) {
         Box(
@@ -168,22 +191,16 @@ fun StatusPill(
 fun SegmentedItemCard(
     index: Int,
     count: Int,
-    emphasized: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         shape = segmentedCardShape(index, count),
-        color = if (emphasized) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        border = if (emphasized) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             content = content
         )
     }
@@ -257,7 +274,6 @@ fun SwitchSettingCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ConnectedChoiceCard(
     title: String,
@@ -270,7 +286,7 @@ fun ConnectedChoiceCard(
     onSelect: (Int) -> Unit
 ) {
     val ext = LocalP5rColors.current
-    val reducedMotion = rememberReducedMotion()
+    val borderColor = if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
     SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
@@ -285,59 +301,48 @@ fun ConnectedChoiceCard(
                 color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
             )
         }
-        Spacer(Modifier.height(10.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup()
+        Spacer(Modifier.height(8.dp))
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth()
         ) {
             labels.forEachIndexed { i, label ->
                 val selected = i == selectedIndex
-                val targetRadius = if (selected) 14.dp else 8.dp
-                val cornerRadius by animateDpAsState(
-                    targetValue = targetRadius,
-                    label = "choiceCorner"
-                )
-                val appliedRadius = if (reducedMotion) targetRadius else cornerRadius
-                ToggleButton(
-                    checked = selected,
-                    onCheckedChange = { if (enabled) onSelect(i) },
+                SegmentedButton(
+                    selected = selected,
+                    onClick = { if (enabled) onSelect(i) },
                     enabled = enabled,
-                    shapes = ToggleButtonShapes(
-                        shape = RoundedCornerShape(appliedRadius),
-                        pressedShape = RoundedCornerShape(8.dp),
-                        checkedShape = RoundedCornerShape(14.dp)
+                    shape = SegmentedButtonDefaults.itemShape(
+                        index = i,
+                        count = labels.size,
+                        baseShape = RoundedCornerShape(12.dp)
                     ),
-                    colors = ToggleButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = ext.disabledText
+                    border = SegmentedButtonDefaults.borderStroke(color = borderColor),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        activeBorderColor = borderColor,
+                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        inactiveContentColor = MaterialTheme.colorScheme.onSurface,
+                        inactiveBorderColor = borderColor,
+                        disabledActiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledActiveContentColor = ext.disabledText,
+                        disabledActiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        disabledInactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledInactiveContentColor = ext.disabledText,
+                        disabledInactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
                     ),
-                    border = if (selected && enabled) null else BorderStroke(
-                        1.dp,
-                        if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { role = Role.RadioButton }
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    icon = {},
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    if (selected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -345,49 +350,139 @@ fun ConnectedChoiceCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PickerSettingCard(
     title: String,
-    currentLabel: String,
+    labels: List<String>,
+    selectedIndex: Int,
     enabled: Boolean = true,
     index: Int,
     count: Int,
-    onClick: () -> Unit
+    onSelect: (Int) -> Unit
 ) {
     val ext = LocalP5rColors.current
+    var expanded by remember { mutableStateOf(false) }
+    val currentLabel = labels.getOrElse(selectedIndex) { labels.firstOrNull().orEmpty() }
+
     SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
         )
-        Spacer(Modifier.height(10.dp))
-        FilledTonalButton(
-            onClick = onClick,
-            enabled = enabled,
-            shapes = ButtonDefaults.shapes(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
+        Spacer(Modifier.height(8.dp))
+        ExposedDropdownMenuBox(
+            expanded = expanded && enabled,
+            onExpandedChange = { if (enabled) expanded = it },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        expanded && enabled -> MaterialTheme.colorScheme.primary
+                        enabled -> MaterialTheme.colorScheme.outlineVariant
+                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled)
             ) {
-                Text(
-                    text = currentLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = currentLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            ext.disabledText
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled)
+                }
+            }
+            ExposedDropdownMenu(
+                expanded = expanded && enabled,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                labels.forEachIndexed { i, label ->
+                    val isSelected = i == selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        onSelect(i)
+                                        expanded = false
+                                    }
+                                )
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -405,12 +500,11 @@ fun ActionItemCard(
     secondaryLabel: String? = null,
     secondaryEnabled: Boolean = true,
     onSecondaryClick: (() -> Unit)? = null,
-    emphasized: Boolean = false,
     index: Int,
     count: Int
 ) {
     val ext = LocalP5rColors.current
-    SegmentedItemCard(index = index, count = count, emphasized = emphasized) {
+    SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
@@ -482,50 +576,129 @@ fun ActionItemCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun CompactUtilityRow(
-    title: String,
-    subtitle: String? = null,
-    actionLabel: String,
-    enabled: Boolean = true,
-    onActionClick: () -> Unit,
+fun RowScope.PillClippedNavBarItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    label: String,
+    reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 10.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!subtitle.isNullOrEmpty()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pillScale = remember { Animatable(if (selected) 1f else 0.65f) }
+    val pressAlpha = remember { Animatable(0f) }
+    val pressProgress = remember { Animatable(0f) }
+    val rippleTint = MaterialTheme.colorScheme.onSurface
+
+    LaunchedEffect(selected, reducedMotion) {
+        if (selected) {
+            if (reducedMotion) {
+                pillScale.snapTo(1f)
+            } else {
+                pillScale.snapTo(0.65f)
+                pillScale.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            }
+        } else {
+            pillScale.snapTo(0.65f)
+        }
+    }
+
+    LaunchedEffect(isPressed, reducedMotion) {
+        if (isPressed) {
+            if (reducedMotion) {
+                pressProgress.snapTo(1f)
+                pressAlpha.snapTo(0.14f)
+            } else {
+                pressProgress.snapTo(0.25f)
+                launch { pressAlpha.animateTo(0.16f, tween(durationMillis = 70)) }
+                launch { pressProgress.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing)) }
+            }
+        } else {
+            if (reducedMotion) {
+                pressAlpha.snapTo(0f)
+            } else {
+                pressAlpha.animateTo(0f, tween(durationMillis = 160))
             }
         }
-        OutlinedButton(
-            onClick = onActionClick,
-            enabled = enabled,
-            shapes = ButtonDefaults.shapes(),
-            border = BorderStroke(
-                1.dp,
-                if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier.heightIn(min = 48.dp)
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .weight(1f)
+            .defaultMinSize(minHeight = 80.dp)
+            .selectable(
+                selected = selected,
+                onClick = onClick,
+                role = Role.Tab,
+                interactionSource = interactionSource,
+                indication = null
+            )
+            .padding(vertical = 12.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 64.dp, height = 32.dp)
+                .clip(CircleShape)
+                .drawWithContent {
+                    drawContent()
+                    val alpha = pressAlpha.value
+                    if (alpha > 0.004f) {
+                        val pillPath = Path().apply {
+                            val r = size.height / 2f
+                            addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+                        }
+                        clipPath(pillPath) {
+                            drawCircle(
+                                color = rippleTint.copy(alpha = alpha),
+                                radius = size.width * 0.65f * pressProgress.value,
+                                center = center
+                            )
+                        }
+                    }
+                }
         ) {
-            Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { scaleX = pillScale.value }
+                        .background(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape
+                        )
+                )
+            }
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = null,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(24.dp)
+            )
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -565,100 +738,6 @@ fun ExpressivePrimaryButton(
             overflow = TextOverflow.Ellipsis
         )
     }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun SingleChoiceDialog(
-    title: String,
-    labels: List<String>,
-    selectedIndex: Int,
-    cancelLabel: String,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(28.dp),
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() }
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .selectableGroup()
-            ) {
-                labels.forEachIndexed { i, label ->
-                    val isSelected = i == selectedIndex
-                    val shape = segmentedCardShape(i, labels.size)
-                    Surface(
-                        shape = shape,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .selectable(
-                                selected = isSelected,
-                                role = Role.RadioButton,
-                                onClick = {
-                                    onSelect(i)
-                                    onDismiss()
-                                }
-                            )
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shapes = ButtonDefaults.shapes(),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(cancelLabel)
-            }
-        }
-    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

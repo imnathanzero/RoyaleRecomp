@@ -47,12 +47,6 @@ object Lang {
     init {
 
         // Options
-        put("Text and subtitle language", "Langue des textes et sous-titres", "Sprache für Texte und Untertitel",
-                "Lingua di testi e sottotitoli", "Idioma dos textos e legendas", "テキストと字幕の言語", "텍스트 및 자막 언어",
-                "文本和字幕语言", "文字與字幕語言")
-        put("Automatic (device language)", "Automatique (langue de l'appareil)", "Automatisch (Gerätesprache)",
-                "Automatica (lingua del dispositivo)", "Automático (idioma do dispositivo)", "自動（端末の言語）",
-                "자동 (기기 언어)", "自动（设备语言）", "自動（裝置語言）")
         put("Resolution", "Résolution", "Auflösung", "Risoluzione", "Resolução", "解像度", "해상도", "分辨率", "解析度")
         put("Interface", "Interface", "Benutzeroberfläche", "Interfaccia", "Interface", "インターフェース", "인터페이스",
                 "界面", "介面")
@@ -398,8 +392,16 @@ object Lang {
         put("Preparing", "Préparation", "Vorbereitung", "Preparazione", "Preparando", "準備中", "준비 중", "准备中", "準備中")
         put("Done", "Terminé", "Fertig", "Fatto", "Concluído", "完了", "완료", "完成", "完成")
         put("Error", "Erreur", "Fehler", "Errore", "Erro", "エラー", "오류", "错误", "錯誤")
-        put("Language and output", "Langue et affichage", "Sprache und Ausgabe", "Lingua e schermo",
-                "Idioma e tela", "言語と出力", "언어 및 출력", "语言与输出", "語言與輸出")
+        put("Appearance and output", "Apparence et affichage", "Darstellung und Ausgabe", "Aspetto e schermo",
+                "Aparência e tela", "外観と出力", "화면 및 출력", "外观与输出", "外觀與輸出")
+        put("Game files", "Fichiers du jeu", "Spieldateien", "File di gioco", "Arquivos do jogo",
+                "ゲームファイル", "게임 파일", "游戏文件", "遊戲檔案")
+        put("Shortcut", "Raccourci", "Verknüpfung", "Scorciatoia", "Atalho",
+                "ショートカット", "바로가기", "快捷方式", "捷徑")
+        put("Saves and mods", "Sauvegardes et mods", "Spielstände und Mods", "Salvataggi e mod",
+                "Jogos salvos e mods", "セーブとMOD", "저장 및 모드", "存档与模组", "存檔與模組")
+        put("System and tools", "Système et outils", "System und Werkzeuge", "Sistema e strumenti",
+                "Sistema e ferramentas", "システムとツール", "시스템 및 도구", "系统与工具", "系統與工具")
         put("Graphics and performance", "Graphismes et performances", "Grafik und Leistung", "Grafica e prestazioni",
                 "Gráficos e desempenho", "グラフィックと性能", "그래픽 및 성능", "画质与性能", "畫質與效能")
         put("Touch layout", "Disposition tactile", "Touch-Layout", "Layout touch", "Layout tátil", "タッチ配置",

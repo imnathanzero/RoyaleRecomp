@@ -23,20 +23,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +49,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
@@ -61,11 +67,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -77,24 +81,34 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -154,7 +168,6 @@ class Launcher : ComponentActivity() {
     }
 
     private data class NavDestination(
-        val fullTitle: String,
         val shortLabel: String,
         val selectedIcon: ImageVector,
         val unselectedIcon: ImageVector
@@ -187,15 +200,6 @@ class Launcher : ComponentActivity() {
     private data class DialogMessage(val title: String, val message: String)
 
     private val optionDefs = listOf(
-        OptionDef(
-            "language", "Idioma de textos y subtítulos", "Text and subtitle language",
-            listOf("auto", "en-US", "es", "fr", "de", "it", "ja", "ko", "zh-Hans", "zh-Hant"),
-            listOf("Automático (idioma del dispositivo)", "English", "Español", "Français", "Deutsch",
-                "Italiano", "日本語", "한국어", "简体中文", "繁體中文"),
-            listOf("Automatic (device language)", "English", "Español", "Français", "Deutsch",
-                "Italiano", "日本語", "한국어", "简体中文", "繁體中文"),
-            0
-        ),
         OptionDef(
             "RESOLUTION", "Resolución", "Resolution",
             listOf("360p", "480p", "720p", "1080p"),
@@ -290,9 +294,9 @@ class Launcher : ComponentActivity() {
         ),
         OptionDef(
             "NX_STICK_SENSITIVITY", "Sensibilidad palanca táctil", "Touch stick sensitivity",
-            listOf("50", "75", "100", "125", "150", "200"),
-            listOf("50%", "75%", "100%", "125%", "150%", "200%"),
-            listOf("50%", "75%", "100%", "125%", "150%", "200%"),
+            listOf("50", "75", "100", "125", "150", "200", "250"),
+            listOf("50%", "75%", "100%", "125%", "150%", "200%", "250%"),
+            listOf("50%", "75%", "100%", "125%", "150%", "200%", "250%"),
             2
         ),
         OptionDef(
@@ -310,7 +314,7 @@ class Launcher : ComponentActivity() {
     private val refreshGen = AtomicInteger(0)
 
     private var themeMode by mutableStateOf(AppThemeMode.DARK)
-    private var activeTab by mutableIntStateOf(0)
+    private var savedTab: Int = 0
     private var storageGranted by mutableStateOf(false)
     private var isReady by mutableStateOf(false)
     private var gameReadableState by mutableStateOf(false)
@@ -329,7 +333,6 @@ class Launcher : ComponentActivity() {
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
     private var snackbarMessage by mutableStateOf<String?>(null)
     private var showSaveImportDialog by mutableStateOf(false)
-    private var activePickerKey by mutableStateOf<String?>(null)
 
     private val pickGameLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { onGamePicked(it) }
@@ -441,7 +444,7 @@ class Launcher : ComponentActivity() {
         enableEdgeToEdge()
         themeMode = AppThemeMode.load(this)
         for (o in optionDefs) picks[o.key] = o.defaultPick
-        if (savedInstanceState != null) activeTab = savedInstanceState.getInt("tab", 0)
+        if (savedInstanceState != null) savedTab = savedInstanceState.getInt("tab", 0)
         refresh()
 
         setContent {
@@ -463,7 +466,7 @@ class Launcher : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt("tab", activeTab)
+        outState.putInt("tab", savedTab)
     }
 
     override fun onResume() {
@@ -477,32 +480,74 @@ class Launcher : ComponentActivity() {
     private fun LauncherScreen() {
         val snackbarHostState = remember { SnackbarHostState() }
         val reducedMotion = rememberReducedMotion()
-        val navItems = listOf(
-            NavDestination(
-                t("Configuración del juego", "Game setup"),
-                t("Juego", "Setup"),
-                Icons.Filled.Folder,
-                Icons.Outlined.Folder
-            ),
-            NavDestination(
-                t("Pantalla y rendimiento", "Display and performance"),
-                t("Pantalla", "Display"),
-                Icons.Filled.DisplaySettings,
-                Icons.Outlined.DisplaySettings
-            ),
-            NavDestination(
-                t("Controles", "Controls"),
-                t("Controles", "Controls"),
-                Icons.Filled.SportsEsports,
-                Icons.Outlined.SportsEsports
-            ),
-            NavDestination(
-                t("Datos y herramientas", "Data and tools"),
-                t("Datos", "Data"),
-                Icons.Filled.Tune,
-                Icons.Outlined.Tune
+        val coroutineScope = rememberCoroutineScope()
+        val layoutDirection = LocalLayoutDirection.current
+        val navItems = remember {
+            listOf(
+                NavDestination(
+                    t("Juego", "Setup"),
+                    Icons.Filled.Folder,
+                    Icons.Outlined.Folder
+                ),
+                NavDestination(
+                    t("Pantalla", "Display"),
+                    Icons.Filled.DisplaySettings,
+                    Icons.Outlined.DisplaySettings
+                ),
+                NavDestination(
+                    t("Controles", "Controls"),
+                    Icons.Filled.SportsEsports,
+                    Icons.Outlined.SportsEsports
+                ),
+                NavDestination(
+                    t("Datos", "Data"),
+                    Icons.Filled.Tune,
+                    Icons.Outlined.Tune
+                )
             )
+        }
+
+        val pagerState = rememberPagerState(
+            initialPage = savedTab.coerceIn(0, navItems.lastIndex),
+            pageCount = { navItems.size }
         )
+        var programmaticTargetTab by remember { mutableStateOf<Int?>(null) }
+        val activeNavTab by remember(pagerState) {
+            derivedStateOf { programmaticTargetTab ?: pagerState.targetPage }
+        }
+
+        LaunchedEffect(pagerState.settledPage) {
+            savedTab = pagerState.settledPage
+        }
+
+        val onSelectTab: (Int) -> Unit = remember(pagerState, reducedMotion) {
+            { idx ->
+                if (idx in navItems.indices) {
+                    savedTab = idx
+                    if (pagerState.currentPage != idx || pagerState.currentPageOffsetFraction != 0f) {
+                        programmaticTargetTab = idx
+                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                if (reducedMotion) {
+                                    pagerState.scrollToPage(idx)
+                                } else {
+                                    pagerState.animateScrollToPage(
+                                        page = idx,
+                                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            } finally {
+                                if (programmaticTargetTab == idx) {
+                                    programmaticTargetTab = null
+                                }
+                            }
+                        }
+                    } else {
+                        programmaticTargetTab = null
+                    }
+                }
+            }
+        }
 
         LaunchedEffect(snackbarMessage) {
             val msg = snackbarMessage ?: return@LaunchedEffect
@@ -522,46 +567,46 @@ class Launcher : ComponentActivity() {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
+                            val selectedTab = activeNavTab
                             navItems.forEachIndexed { idx, item ->
-                                val selected = activeTab == idx
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { activeTab = idx },
-                                    icon = {
-                                        Icon(
-                                            if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            item.shortLabel,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                PillClippedNavBarItem(
+                                    selected = selectedTab == idx,
+                                    onClick = { onSelectTab(idx) },
+                                    selectedIcon = item.selectedIcon,
+                                    unselectedIcon = item.unselectedIcon,
+                                    label = item.shortLabel,
+                                    reducedMotion = reducedMotion
                                 )
                             }
                         }
                     }
                 }
             ) { innerPadding ->
+                val startPad = innerPadding.calculateStartPadding(layoutDirection)
+                val endPad = innerPadding.calculateEndPadding(layoutDirection)
+                val topPad = innerPadding.calculateTopPadding()
+                val bottomInset = innerPadding.calculateBottomPadding()
+                val bottomContentPadding = bottomInset + 24.dp
+
                 if (isWide) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
+                            .padding(start = startPad, top = topPad, end = endPad)
                     ) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxHeight()
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(bottom = bottomInset)
                         ) {
+                            val selectedTab = activeNavTab
                             Spacer(Modifier.height(12.dp))
                             navItems.forEachIndexed { idx, item ->
-                                val selected = activeTab == idx
+                                val selected = selectedTab == idx
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { activeTab = idx },
+                                    onClick = { onSelectTab(idx) },
                                     icon = {
                                         Icon(
                                             if (selected) item.selectedIcon else item.unselectedIcon,
@@ -582,7 +627,12 @@ class Launcher : ComponentActivity() {
                             modifier = Modifier
                                 .width(310.dp)
                                 .fillMaxHeight()
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 14.dp,
+                                    bottom = bottomContentPadding
+                                )
                         ) {
                             LaunchHeroCard()
                         }
@@ -591,11 +641,13 @@ class Launcher : ComponentActivity() {
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(end = 16.dp)
+                                .clipToBounds()
                         ) {
-                            TabPaneContent(
-                                navItems = navItems,
-                                reducedMotion = reducedMotion,
+                            TabPagerContent(
+                                pagerState = pagerState,
+                                isWide = true,
+                                bottomBarInset = bottomInset,
+                                bottomContentPadding = bottomContentPadding,
                                 modifier = Modifier
                                     .widthIn(max = 720.dp)
                                     .fillMaxSize()
@@ -606,41 +658,34 @@ class Launcher : ComponentActivity() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
-                            .padding(horizontal = 16.dp)
+                            .padding(start = startPad, top = topPad, end = endPad)
                     ) {
-                        Spacer(Modifier.height(8.dp))
-                        if (activeTab == 0) {
-                            LaunchHeroCard()
-                        } else {
-                            CompactLaunchStrip()
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+                            ) {
+                                CompactLaunchStrip()
+                            }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        TabPaneContent(
-                            navItems = navItems,
-                            reducedMotion = reducedMotion,
-                            modifier = Modifier.weight(1f)
+                        TabPagerContent(
+                            pagerState = pagerState,
+                            isWide = false,
+                            bottomBarInset = bottomInset,
+                            bottomContentPadding = bottomContentPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clipToBounds()
                         )
                     }
                 }
-            }
-        }
-
-        // Single-choice picker dialog for long option lists.
-        activePickerKey?.let { key ->
-            val def = optionMap[key]
-            if (def != null) {
-                SingleChoiceDialog(
-                    title = t(def.es, def.en),
-                    labels = def.labels(),
-                    selectedIndex = picks[key] ?: def.defaultPick,
-                    cancelLabel = t("Cancelar", "Cancel"),
-                    onSelect = { idx ->
-                        picks[key] = idx
-                        save()
-                    },
-                    onDismiss = { activePickerKey = null }
-                )
             }
         }
 
@@ -800,6 +845,7 @@ class Launcher : ComponentActivity() {
 
     @Composable
     private fun CompactLaunchStrip() {
+        val ext = LocalP5rColors.current
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -811,6 +857,16 @@ class Launcher : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .drawBehind {
+                        val slash = Path().apply {
+                            moveTo(size.width * 0.72f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width, size.height)
+                            lineTo(size.width * 0.86f, size.height)
+                            close()
+                        }
+                        drawPath(slash, color = ext.heroSlash)
+                    }
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -819,9 +875,10 @@ class Launcher : ComponentActivity() {
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() }
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
                     StatusPill(
                         text = if (isReady) t("Listo", "Ready") else t("Configuración requerida", "Setup needed"),
                         tone = if (isReady) StatusTone.READY else StatusTone.WARNING
@@ -837,6 +894,43 @@ class Launcher : ComponentActivity() {
     }
 
     @Composable
+    private fun SetupStatusCard(message: String) {
+        val ext = LocalP5rColors.current
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ext.vividPrimary)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
+        }
+    }
+
+    @Composable
     private fun PermissionBannerCard() {
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -844,7 +938,7 @@ class Launcher : ComponentActivity() {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp)
+                .padding(top = 4.dp, bottom = 6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -871,83 +965,98 @@ class Launcher : ComponentActivity() {
     }
 
     @Composable
-    private fun TabPaneContent(
-        navItems: List<NavDestination>,
-        reducedMotion: Boolean,
+    private fun TabPagerContent(
+        pagerState: PagerState,
+        isWide: Boolean,
+        bottomBarInset: Dp,
+        bottomContentPadding: Dp,
         modifier: Modifier = Modifier
     ) {
         val touchOn = optionMap["NX_TOUCH_SHOW"]?.isOn(picks["NX_TOUCH_SHOW"] ?: 0) ?: true
+        val surfaceColor = MaterialTheme.colorScheme.surface
 
-        AnimatedContent(
-            targetState = activeTab,
-            transitionSpec = {
-                if (reducedMotion) {
-                    fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)
-                } else {
-                    fadeIn() togetherWith fadeOut()
-                }
-            },
-            label = "tabPane",
-            modifier = modifier
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 3,
+            modifier = modifier.clipToBounds()
         ) { tab ->
-            LazyColumn(
-                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.fillMaxSize()
+            val listState = rememberLazyListState()
+            val showBottomFade by remember(listState) { derivedStateOf { listState.canScrollForward } }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(surfaceColor)
+                    .clipToBounds()
             ) {
-                item {
-                    Text(
-                        text = navItems[tab].fullTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .padding(start = 2.dp, top = 4.dp, bottom = 10.dp)
-                            .semantics { heading() }
-                    )
-                }
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = bottomContentPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 when (tab) {
                     0 -> {
+                        val showStatusNote = !isWide && !isReady && statusMessage.isNotBlank()
+                        if (showStatusNote) {
+                            item(key = "setup_status") { SetupStatusCard(statusMessage) }
+                        }
                         item {
+                            SectionSubheading(
+                                text = t("Archivos del juego", "Game files"),
+                                topPadding = if (showStatusNote) 12.dp else 6.dp
+                            )
+                        }
+                        item(key = "game_file") {
                             ActionItemCard(
                                 title = t("Archivo del juego (.nsp / .xci)", "Game file (.nsp / .xci)"),
                                 subtitle = gameSubtitle,
                                 primaryLabel = t("Elegir juego", "Choose game"),
-                                emphasized = true,
                                 onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
                                 index = 0,
                                 count = 2
                             )
                         }
-                        item {
+                        item(key = "keys_file") {
                             ActionItemCard(
                                 title = t("Claves (prod.keys)", "Keys (prod.keys)"),
                                 subtitle = keysSubtitle,
                                 primaryLabel = t("Elegir claves", "Choose keys"),
-                                emphasized = true,
                                 onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
                                 index = 1,
                                 count = 2
                             )
                         }
-                        item {
-                            Spacer(Modifier.height(10.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            CompactUtilityRow(
+                        item { SectionSubheading(t("Acceso directo", "Shortcut")) }
+                        item(key = "shortcut_icon") {
+                            ActionItemCard(
                                 title = t("Icono", "Icon"),
                                 subtitle = t(
                                     "Crea un acceso directo en la pantalla de inicio con tu propia imagen",
                                     "Create a home-screen shortcut with your own image"
                                 ),
-                                actionLabel = t("Elegir imagen", "Choose a picture"),
-                                onActionClick = { pickIconLauncher.launch(openDocIntent("image/*")) }
+                                primaryLabel = t("Elegir imagen", "Choose a picture"),
+                                onPrimaryClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
+                                index = 0,
+                                count = 1
                             )
                         }
                     }
                     1 -> {
                         if (!storageGranted) {
-                            item { PermissionBannerCard() }
+                            item(key = "display_perm") { PermissionBannerCard() }
                         }
-                        item { SectionSubheading(t("Idioma y salida", "Language and output")) }
+                        item {
+                            SectionSubheading(
+                                text = t("Apariencia y salida", "Appearance and output"),
+                                topPadding = if (storageGranted) 6.dp else 12.dp
+                            )
+                        }
                         item(key = "app_theme") {
                             ConnectedChoiceCard(
                                 title = t("Tema de la app", "App theme"),
@@ -959,7 +1068,7 @@ class Launcher : ComponentActivity() {
                                 selectedIndex = themeMode.ordinal,
                                 enabled = true,
                                 index = 0,
-                                count = 5,
+                                count = 4,
                                 onSelect = { idx ->
                                     val chosen = AppThemeMode.entries[idx]
                                     themeMode = chosen
@@ -967,7 +1076,7 @@ class Launcher : ComponentActivity() {
                                 }
                             )
                         }
-                        val g1 = listOf("language", "RESOLUTION", "NX_HUD_1080", "NX_STRETCH")
+                        val g1 = listOf("RESOLUTION", "NX_HUD_1080", "NX_STRETCH")
                         g1.forEachIndexed { idx, key ->
                             item(key = key) { OptionCardItem(key, idx + 1, g1.size + 1, enabled = storageGranted) }
                         }
@@ -982,15 +1091,20 @@ class Launcher : ComponentActivity() {
                     }
                     2 -> {
                         if (!storageGranted) {
-                            item { PermissionBannerCard() }
+                            item(key = "controls_perm") { PermissionBannerCard() }
                         }
-                        item { SectionSubheading(t("Disposición táctil", "Touch layout")) }
+                        item {
+                            SectionSubheading(
+                                text = t("Disposición táctil", "Touch layout"),
+                                topPadding = if (storageGranted) 6.dp else 12.dp
+                            )
+                        }
                         val g1 = listOf("NX_TOUCH_SHOW", "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY")
                         g1.forEachIndexed { idx, key ->
                             val itemEnabled = storageGranted && (key == "NX_TOUCH_SHOW" || touchOn)
                             item(key = key) { OptionCardItem(key, idx, g1.size + 1, enabled = itemEnabled) }
                         }
-                        item {
+                        item(key = "controls_position") {
                             ActionItemCard(
                                 title = t("Posición de los controles", "Controls position"),
                                 primaryLabel = t("Mover", "Move"),
@@ -1015,6 +1129,12 @@ class Launcher : ComponentActivity() {
                     }
                     3 -> {
                         item {
+                            SectionSubheading(
+                                text = t("Partidas y mods", "Saves and mods"),
+                                topPadding = 6.dp
+                            )
+                        }
+                        item(key = "saves_card") {
                             ActionItemCard(
                                 title = t("Partidas guardadas", "Saves"),
                                 subtitle = savesSubtitle,
@@ -1028,10 +1148,10 @@ class Launcher : ComponentActivity() {
                                     if (!hasAccess()) askAccess() else exportSaves()
                                 },
                                 index = 0,
-                                count = 3
+                                count = 2
                             )
                         }
-                        item {
+                        item(key = "cpk_card") {
                             ActionItemCard(
                                 title = t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
                                 subtitle = cpkSubtitle,
@@ -1044,10 +1164,11 @@ class Launcher : ComponentActivity() {
                                 secondaryEnabled = storageGranted && hasCpkMod,
                                 onSecondaryClick = { removeCpk() },
                                 index = 1,
-                                count = 3
+                                count = 2
                             )
                         }
-                        item {
+                        item { SectionSubheading(t("Sistema y herramientas", "System and tools")) }
+                        item(key = "gpu_driver_card") {
                             ActionItemCard(
                                 title = t("Driver de GPU", "GPU driver"),
                                 subtitle = driverSubtitle,
@@ -1056,22 +1177,37 @@ class Launcher : ComponentActivity() {
                                 secondaryLabel = t("Quitar", "Remove"),
                                 secondaryEnabled = hasCustomDriver,
                                 onSecondaryClick = { removeDriver() },
-                                index = 2,
-                                count = 3
+                                index = 0,
+                                count = 2
                             )
                         }
-                        item {
-                            Spacer(Modifier.height(10.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            CompactUtilityRow(
+                        item(key = "debug_logs_card") {
+                            ActionItemCard(
                                 title = t("Registros de depuración", "Debug logs"),
-                                actionLabel = t("Exportar registros", "Export logs"),
-                                onActionClick = {
+                                primaryLabel = t("Exportar registros", "Export logs"),
+                                onPrimaryClick = {
                                     if (!hasAccess()) askAccess() else exportLogs()
-                                }
+                                },
+                                index = 1,
+                                count = 2
                             )
                         }
                     }
+                }
+                }
+                if (showBottomFade) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(bottom = bottomBarInset)
+                            .height(28.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, surfaceColor)
+                                )
+                            )
+                    )
                 }
             }
         }
@@ -1081,11 +1217,15 @@ class Launcher : ComponentActivity() {
     private fun OptionCardItem(key: String, index: Int, count: Int, enabled: Boolean = true) {
         val def = optionMap[key] ?: return
         val pick = picks[key] ?: def.defaultPick
-        val sub = if (def.subtitleEs != null && def.subtitleEn != null) t(def.subtitleEs, def.subtitleEn) else null
+        val title = remember(key) { t(def.es, def.en) }
+        val sub = remember(key) {
+            if (def.subtitleEs != null && def.subtitleEn != null) t(def.subtitleEs, def.subtitleEn) else null
+        }
+        val labels = remember(key) { def.labels() }
 
         when {
             def.isSwitch -> SwitchSettingCard(
-                title = t(def.es, def.en),
+                title = title,
                 subtitle = sub,
                 checked = def.isOn(pick),
                 enabled = enabled,
@@ -1097,9 +1237,9 @@ class Launcher : ComponentActivity() {
                 }
             )
             def.values.size <= 4 -> ConnectedChoiceCard(
-                title = t(def.es, def.en),
+                title = title,
                 subtitle = sub,
-                labels = def.labels(),
+                labels = labels,
                 selectedIndex = pick,
                 enabled = enabled,
                 index = index,
@@ -1110,12 +1250,16 @@ class Launcher : ComponentActivity() {
                 }
             )
             else -> PickerSettingCard(
-                title = t(def.es, def.en),
-                currentLabel = def.labelAt(pick),
+                title = title,
+                labels = labels,
+                selectedIndex = pick,
                 enabled = enabled,
                 index = index,
                 count = count,
-                onClick = { activePickerKey = key }
+                onSelect = { selected ->
+                    picks[key] = selected
+                    save()
+                }
             )
         }
     }

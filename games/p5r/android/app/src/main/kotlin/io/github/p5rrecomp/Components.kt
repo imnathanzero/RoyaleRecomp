@@ -1,11 +1,15 @@
 package io.github.p5rrecomp
 
+import android.provider.Settings
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,11 +20,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,11 +49,14 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,9 +65,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+enum class StatusTone {
+    READY,
+    WORKING,
+    WARNING
+}
+
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
 fun segmentedCardShape(index: Int, count: Int): Shape {
-    val outer = 20.dp
-    val inner = 6.dp
+    val outer = 16.dp
+    val inner = 4.dp
     val top = if (index == 0) outer else inner
     val bottom = if (index == count - 1) outer else inner
     return RoundedCornerShape(
@@ -67,27 +102,65 @@ fun segmentedCardShape(index: Int, count: Int): Shape {
 
 @Composable
 fun SectionSubheading(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp)
-    )
+    val ext = LocalP5rColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .padding(start = 2.dp, top = 16.dp, bottom = 6.dp)
+            .semantics { heading() }
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(ext.vividPrimary)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text.uppercase(),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
 }
 
 @Composable
-fun StatusPill(text: String, ready: Boolean, modifier: Modifier = Modifier) {
+fun StatusPill(
+    text: String,
+    tone: StatusTone,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalP5rColors.current
+    val (bg, fg, icon) = when (tone) {
+        StatusTone.READY -> Triple(ext.readyBg, ext.readyFg, Icons.Rounded.CheckCircle)
+        StatusTone.WORKING -> Triple(ext.infoBg, ext.infoFg, Icons.Rounded.Autorenew)
+        StatusTone.WARNING -> Triple(ext.warnBg, ext.warnFg, Icons.Rounded.WarningAmber)
+    }
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (ready) P5rColors.ReadyBg else P5rColors.WarnBg,
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
         modifier = modifier
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (ready) P5rColors.ReadyFg else P5rColors.WarnFg,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -95,12 +168,18 @@ fun StatusPill(text: String, ready: Boolean, modifier: Modifier = Modifier) {
 fun SegmentedItemCard(
     index: Int,
     count: Int,
+    emphasized: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         shape = segmentedCardShape(index, count),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = if (emphasized) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -113,28 +192,56 @@ fun SegmentedItemCard(
 @Composable
 fun SwitchSettingCard(
     title: String,
+    subtitle: String? = null,
     checked: Boolean,
     enabled: Boolean = true,
     index: Int,
     count: Int,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    SegmentedItemCard(index = index, count = count) {
+    val ext = LocalP5rColors.current
+    Surface(
+        shape = segmentedCardShape(index, count),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(segmentedCardShape(index, count))
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else P5rColors.DisabledText,
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 12.dp)
-            )
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
+                )
+                if (!subtitle.isNullOrEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+                    )
+                }
+            }
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = null,
                 enabled = enabled,
                 thumbContent = if (checked) {
                     {
@@ -150,10 +257,11 @@ fun SwitchSettingCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ConnectedChoiceCard(
     title: String,
+    subtitle: String? = null,
     labels: List<String>,
     selectedIndex: Int,
     enabled: Boolean = true,
@@ -161,42 +269,46 @@ fun ConnectedChoiceCard(
     count: Int,
     onSelect: (Int) -> Unit
 ) {
+    val ext = LocalP5rColors.current
+    val reducedMotion = rememberReducedMotion()
     SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else P5rColors.DisabledText
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
         )
+        if (!subtitle.isNullOrEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+            )
+        }
         Spacer(Modifier.height(10.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .selectableGroup()
         ) {
             labels.forEachIndexed { i, label ->
                 val selected = i == selectedIndex
-                val leftR by animateDpAsState(
-                    targetValue = if (selected || i == 0) 16.dp else 6.dp,
-                    label = "segLeft"
+                val targetRadius = if (selected) 14.dp else 8.dp
+                val cornerRadius by animateDpAsState(
+                    targetValue = targetRadius,
+                    label = "choiceCorner"
                 )
-                val rightR by animateDpAsState(
-                    targetValue = if (selected || i == labels.lastIndex) 16.dp else 6.dp,
-                    label = "segRight"
-                )
+                val appliedRadius = if (reducedMotion) targetRadius else cornerRadius
                 ToggleButton(
                     checked = selected,
                     onCheckedChange = { if (enabled) onSelect(i) },
                     enabled = enabled,
                     shapes = ToggleButtonShapes(
-                        shape = RoundedCornerShape(
-                            topStart = leftR,
-                            bottomStart = leftR,
-                            topEnd = rightR,
-                            bottomEnd = rightR
-                        ),
-                        pressedShape = RoundedCornerShape(10.dp),
-                        checkedShape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(appliedRadius),
+                        pressedShape = RoundedCornerShape(8.dp),
+                        checkedShape = RoundedCornerShape(14.dp)
                     ),
                     colors = ToggleButtonDefaults.colors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -204,7 +316,7 @@ fun ConnectedChoiceCard(
                         checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                         checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = P5rColors.DisabledText
+                        disabledContentColor = ext.disabledText
                     ),
                     border = if (selected && enabled) null else BorderStroke(
                         1.dp,
@@ -212,7 +324,7 @@ fun ConnectedChoiceCard(
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .semantics { role = Role.RadioButton }
                 ) {
                     if (selected) {
@@ -225,8 +337,7 @@ fun ConnectedChoiceCard(
                     }
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
@@ -239,19 +350,22 @@ fun ConnectedChoiceCard(
 fun PickerSettingCard(
     title: String,
     currentLabel: String,
+    enabled: Boolean = true,
     index: Int,
     count: Int,
     onClick: () -> Unit
 ) {
+    val ext = LocalP5rColors.current
     SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
         )
         Spacer(Modifier.height(10.dp))
         FilledTonalButton(
             onClick = onClick,
+            enabled = enabled,
             shapes = ButtonDefaults.shapes(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             modifier = Modifier
@@ -285,19 +399,26 @@ fun ActionItemCard(
     title: String,
     subtitle: String? = null,
     primaryLabel: String,
+    primaryEnabled: Boolean = true,
     primaryTonal: Boolean = true,
     onPrimaryClick: () -> Unit,
     secondaryLabel: String? = null,
     secondaryEnabled: Boolean = true,
     onSecondaryClick: (() -> Unit)? = null,
+    emphasized: Boolean = false,
     index: Int,
     count: Int
 ) {
-    SegmentedItemCard(index = index, count = count) {
+    val ext = LocalP5rColors.current
+    SegmentedItemCard(index = index, count = count, emphasized = emphasized) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = if (primaryEnabled || (secondaryLabel != null && secondaryEnabled)) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                ext.disabledText
+            }
         )
         if (!subtitle.isNullOrEmpty()) {
             Spacer(Modifier.height(2.dp))
@@ -317,6 +438,7 @@ fun ActionItemCard(
             if (primaryTonal) {
                 FilledTonalButton(
                     onClick = onPrimaryClick,
+                    enabled = primaryEnabled,
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier
                         .weight(1f)
@@ -327,8 +449,12 @@ fun ActionItemCard(
             } else {
                 OutlinedButton(
                     onClick = onPrimaryClick,
+                    enabled = primaryEnabled,
                     shapes = ButtonDefaults.shapes(),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(
+                        1.dp,
+                        if (primaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -358,26 +484,85 @@ fun ActionItemCard(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+fun CompactUtilityRow(
+    title: String,
+    subtitle: String? = null,
+    actionLabel: String,
+    enabled: Boolean = true,
+    onActionClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 10.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        OutlinedButton(
+            onClick = onActionClick,
+            enabled = enabled,
+            shapes = ButtonDefaults.shapes(),
+            border = BorderStroke(
+                1.dp,
+                if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 fun ExpressivePrimaryButton(
     text: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalP5rColors.current
     Button(
         onClick = onClick,
+        enabled = enabled,
         shapes = ButtonDefaults.shapes(
-            shape = RoundedCornerShape(28.dp),
-            pressedShape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(if (compact) 14.dp else 20.dp),
+            pressedShape = RoundedCornerShape(10.dp)
         ),
         colors = ButtonDefaults.buttonColors(
-            containerColor = P5rColors.VividPrimary,
-            contentColor = Color.White
+            containerColor = ext.vividPrimary,
+            contentColor = ext.onVividPrimary
         ),
-        modifier = modifier.heightIn(min = 56.dp)
+        contentPadding = if (compact) {
+            PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+        } else {
+            PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+        },
+        modifier = modifier.heightIn(min = if (compact) 48.dp else 56.dp)
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            style = (if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
+                .copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -396,22 +581,26 @@ fun SingleChoiceDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(28.dp),
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() }
+            )
+        },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .selectableGroup()
             ) {
                 labels.forEachIndexed { i, label ->
                     val isSelected = i == selectedIndex
+                    val shape = segmentedCardShape(i, labels.size)
                     Surface(
-                        onClick = {
-                            onSelect(i)
-                            onDismiss()
-                        },
-                        shape = segmentedCardShape(i, labels.size),
+                        shape = shape,
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.secondaryContainer
                         } else {
@@ -419,6 +608,15 @@ fun SingleChoiceDialog(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(shape)
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSelect(i)
+                                    onDismiss()
+                                }
+                            )
                             .heightIn(min = 48.dp)
                     ) {
                         Row(
@@ -454,7 +652,8 @@ fun SingleChoiceDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
-                shapes = ButtonDefaults.shapes()
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(cancelLabel)
             }

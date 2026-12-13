@@ -19,57 +19,82 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DisplaySettings
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.DisplaySettings
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -82,6 +107,7 @@ import java.io.InputStreamReader
 import java.io.RandomAccessFile
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import java.util.zip.ZipInputStream
 
@@ -127,6 +153,13 @@ class Launcher : ComponentActivity() {
         }
     }
 
+    private data class NavDestination(
+        val fullTitle: String,
+        val shortLabel: String,
+        val selectedIcon: ImageVector,
+        val unselectedIcon: ImageVector
+    )
+
     private data class OptionDef(
         val key: String,
         val es: String,
@@ -136,7 +169,9 @@ class Launcher : ComponentActivity() {
         val labelsEn: List<String>,
         val defaultPick: Int,
         val isSwitch: Boolean = false,
-        val switchOnValue: String? = null
+        val switchOnValue: String? = null,
+        val subtitleEs: String? = null,
+        val subtitleEn: String? = null
     ) {
         fun labels(): List<String> = values.indices.map { Lang.t(labelsEs[it], labelsEn[it]) }
         fun labelAt(idx: Int): String = Lang.t(labelsEs[idx], labelsEn[idx])
@@ -207,12 +242,16 @@ class Launcher : ComponentActivity() {
         OptionDef(
             "NX_TOUCH_SHOW", "Controles táctiles", "On-screen controls",
             listOf("1", "0"), listOf("Activados", "Desactivados"), listOf("On", "Off"),
-            0, isSwitch = true, switchOnValue = "1"
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEs = "Mostrar y responder a los controles táctiles en el juego",
+            subtitleEn = "Show and respond to touch controls in game"
         ),
         OptionDef(
             "NX_TOUCH_HIDE", "Ocultar controles", "Hide controls",
             listOf("0", "1"), listOf("No (visibles)", "Sí (invisibles)"), listOf("No (visible)", "Yes (invisible)"),
-            0, isSwitch = true, switchOnValue = "1"
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEs = "Mantener las áreas táctiles activas mientras los botones son invisibles",
+            subtitleEn = "Keep touch areas active while buttons stay invisible"
         ),
         OptionDef(
             "NX_TOUCH_SIZE", "Tamaño de los botones", "Button size",
@@ -268,18 +307,27 @@ class Launcher : ComponentActivity() {
     private val optionMap = optionDefs.associateBy { it.key }
     private val picks = mutableStateMapOf<String, Int>()
     private val config = LinkedHashMap<String, String>()
+    private val refreshGen = AtomicInteger(0)
 
+    private var themeMode by mutableStateOf(AppThemeMode.DARK)
     private var activeTab by mutableIntStateOf(0)
+    private var storageGranted by mutableStateOf(false)
     private var isReady by mutableStateOf(false)
+    private var gameReadableState by mutableStateOf(false)
     private var statusMessage by mutableStateOf("")
     private var playLabel by mutableStateOf("")
     private var gameSubtitle by mutableStateOf("")
     private var keysSubtitle by mutableStateOf("")
     private var driverSubtitle by mutableStateOf("")
     private var hasCustomDriver by mutableStateOf(false)
+    private var savesSubtitle by mutableStateOf("")
+    private var hasSaves by mutableStateOf(false)
+    private var cpkSubtitle by mutableStateOf("")
+    private var hasCpkMod by mutableStateOf(false)
 
     private var busyMessage by mutableStateOf<String?>(null)
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
+    private var snackbarMessage by mutableStateOf<String?>(null)
     private var showSaveImportDialog by mutableStateOf(false)
     private var activePickerKey by mutableStateOf<String?>(null)
 
@@ -289,7 +337,7 @@ class Launcher : ComponentActivity() {
     }
     private val pickKeysLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.let { onKeysPicked(it) }
-        refresh()
+        else refresh()
     }
     private val pickIconLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { onIconPicked(it) }
@@ -309,8 +357,16 @@ class Launcher : ComponentActivity() {
     private val prepareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refresh()
     }
+    private val controlsEditorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) {
+            notifySnack(t("Controles guardados", "Controls saved"))
+        }
+        refresh()
+    }
 
     private fun t(es: String, en: String): String = Lang.t(es, en)
+    private fun safeErr(e: Throwable): String =
+        e.message?.takeIf { it.isNotBlank() } ?: t("Error desconocido", "Unknown error")
 
     private fun prefs(): SharedPreferences = getSharedPreferences("game", MODE_PRIVATE)
     private fun gameUri(): String? = prefs().getString("uri", null)
@@ -324,7 +380,7 @@ class Launcher : ComponentActivity() {
         return Environment.isExternalStorageManager()
     }
 
-    private fun gameReadable(): Boolean = try {
+    private fun checkGameReadableBlocking(): Boolean = try {
         val uri = gameUri() ?: return false
         contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
     } catch (_: Exception) {
@@ -360,6 +416,8 @@ class Launcher : ComponentActivity() {
         return if (have in KNOWN_BUILDS) null else have
     }
 
+    private fun cpkModFile(): File = File(dataDir(), "mods/translation/romfs/CPK/PATCH1.CPK")
+
     private fun displayName(uri: Uri): String {
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -381,12 +439,23 @@ class Launcher : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        themeMode = AppThemeMode.load(this)
         for (o in optionDefs) picks[o.key] = o.defaultPick
         if (savedInstanceState != null) activeTab = savedInstanceState.getInt("tab", 0)
         refresh()
 
         setContent {
-            P5rMd3eTheme {
+            val useDark = when (themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            SideEffect {
+                val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+                ctrl.isAppearanceLightStatusBars = !useDark
+                ctrl.isAppearanceLightNavigationBars = !useDark
+            }
+            P5rMd3eTheme(themeMode = themeMode) {
                 LauncherScreen()
             }
         }
@@ -399,235 +468,159 @@ class Launcher : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        themeMode = AppThemeMode.load(this)
         refresh()
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun LauncherScreen() {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val reducedMotion = rememberReducedMotion()
         val navItems = listOf(
-            Triple(t("Configuración del juego", "Game setup"), t("Juego", "Setup"), Icons.Rounded.FolderOpen),
-            Triple(t("Pantalla y rendimiento", "Display and performance"), t("Pantalla", "Display"), Icons.Rounded.DisplaySettings),
-            Triple(t("Controles", "Controls"), t("Controles", "Controls"), Icons.Rounded.SportsEsports),
-            Triple(t("Datos y herramientas", "Data and tools"), t("Datos", "Data"), Icons.Rounded.Tune)
+            NavDestination(
+                t("Configuración del juego", "Game setup"),
+                t("Juego", "Setup"),
+                Icons.Filled.Folder,
+                Icons.Outlined.Folder
+            ),
+            NavDestination(
+                t("Pantalla y rendimiento", "Display and performance"),
+                t("Pantalla", "Display"),
+                Icons.Filled.DisplaySettings,
+                Icons.Outlined.DisplaySettings
+            ),
+            NavDestination(
+                t("Controles", "Controls"),
+                t("Controles", "Controls"),
+                Icons.Filled.SportsEsports,
+                Icons.Outlined.SportsEsports
+            ),
+            NavDestination(
+                t("Datos y herramientas", "Data and tools"),
+                t("Datos", "Data"),
+                Icons.Filled.Tune,
+                Icons.Outlined.Tune
+            )
         )
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.surface,
-            bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    navItems.forEachIndexed { idx, (_, shortLabel, icon) ->
-                        NavigationBarItem(
-                            selected = activeTab == idx,
-                            onClick = { activeTab = idx },
-                            icon = { Icon(icon, contentDescription = null) },
-                            label = { Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        )
-                    }
-                }
-            }
-        ) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .safeDrawingPadding()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Spacer(Modifier.height(10.dp))
+        LaunchedEffect(snackbarMessage) {
+            val msg = snackbarMessage ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(msg)
+            if (snackbarMessage == msg) snackbarMessage = null
+        }
 
-                // Focal MD3E Launch Hero Card above the fold.
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 640.dp
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!isWide) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
-                            Text(
-                                text = "Persona 5 Royal",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatusPill(
-                                text = if (isReady) t("Listo", "Ready") else t("Configuración requerida", "Setup needed"),
-                                ready = isReady
-                            )
+                            navItems.forEachIndexed { idx, item ->
+                                val selected = activeTab == idx
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { activeTab = idx },
+                                    icon = {
+                                        Icon(
+                                            if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            item.shortLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        ExpressivePrimaryButton(
-                            text = playLabel,
-                            onClick = { onPlayClick() },
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-
-                AnimatedContent(
-                    targetState = activeTab,
-                    label = "tabPane",
-                    modifier = Modifier.weight(1f)
-                ) { tab ->
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxSize()
+            ) { innerPadding ->
+                if (isWide) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     ) {
-                        item {
-                            Text(
-                                text = navItems[tab].first,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 10.dp)
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            navItems.forEachIndexed { idx, item ->
+                                val selected = activeTab == idx
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { activeTab = idx },
+                                    icon = {
+                                        Icon(
+                                            if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            item.shortLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .width(310.dp)
+                                .fillMaxHeight()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            LaunchHeroCard()
+                        }
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(end = 16.dp)
+                        ) {
+                            TabPaneContent(
+                                navItems = navItems,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize()
                             )
                         }
-                        when (tab) {
-                            0 -> {
-                                item {
-                                    ActionItemCard(
-                                        title = t("Archivo del juego (.nsp / .xci)", "Game file (.nsp / .xci)"),
-                                        subtitle = gameSubtitle,
-                                        primaryLabel = t("Elegir", "Choose"),
-                                        onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
-                                        index = 0,
-                                        count = 3
-                                    )
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Claves (prod.keys)", "Keys (prod.keys)"),
-                                        subtitle = keysSubtitle,
-                                        primaryLabel = t("Elegir", "Choose"),
-                                        onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
-                                        index = 1,
-                                        count = 3
-                                    )
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Icono", "Icon"),
-                                        subtitle = t("Personalizado", "Custom"),
-                                        primaryLabel = t("Elegir imagen", "Choose a picture"),
-                                        primaryTonal = false,
-                                        onPrimaryClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
-                                        index = 2,
-                                        count = 3
-                                    )
-                                }
-                            }
-                            1 -> {
-                                item { SectionSubheading(t("Idioma y salida", "Language and output")) }
-                                val g1 = listOf("language", "RESOLUTION", "NX_HUD_1080", "NX_STRETCH")
-                                g1.forEachIndexed { idx, key ->
-                                    item(key = key) { OptionCardItem(key, idx, g1.size) }
-                                }
-                                item { SectionSubheading(t("Gráficos y rendimiento", "Graphics and performance")) }
-                                val g2 = listOf(
-                                    "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
-                                    "NX_NO_CROWD", "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
-                                )
-                                g2.forEachIndexed { idx, key ->
-                                    item(key = key) { OptionCardItem(key, idx, g2.size) }
-                                }
-                            }
-                            2 -> {
-                                item { SectionSubheading(t("Disposición táctil", "Touch layout")) }
-                                val g1 = listOf("NX_TOUCH_SHOW", "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY")
-                                g1.forEachIndexed { idx, key ->
-                                    item(key = key) { OptionCardItem(key, idx, g1.size + 1) }
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Posición de los controles", "Controls position"),
-                                        primaryLabel = t("Mover", "Move"),
-                                        onPrimaryClick = {
-                                            if (!hasAccess()) askAccess()
-                                            else {
-                                                save()
-                                                startActivity(Intent(this@Launcher, ControlsEditor::class.java))
-                                            }
-                                        },
-                                        index = g1.size,
-                                        count = g1.size + 1
-                                    )
-                                }
-                                item { SectionSubheading(t("Sensibilidad y mando", "Sensitivity and gamepad")) }
-                                val g2 = listOf("NX_STICK_SENSITIVITY", "NX_CAMERA_SENSITIVITY", "NX_GAMEPAD_LAYOUT")
-                                g2.forEachIndexed { idx, key ->
-                                    item(key = key) { OptionCardItem(key, idx, g2.size) }
-                                }
-                            }
-                            3 -> {
-                                item {
-                                    ActionItemCard(
-                                        title = t("Partidas guardadas", "Saves"),
-                                        primaryLabel = t("Importar", "Import"),
-                                        onPrimaryClick = {
-                                            if (!hasAccess()) askAccess() else showSaveImportDialog = true
-                                        },
-                                        secondaryLabel = t("Exportar", "Export"),
-                                        onSecondaryClick = {
-                                            if (!hasAccess()) askAccess() else exportSaves()
-                                        },
-                                        index = 0,
-                                        count = 4
-                                    )
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
-                                        primaryLabel = t("Importar CPK", "Import CPK"),
-                                        onPrimaryClick = {
-                                            if (!hasAccess()) askAccess()
-                                            else pickCpkLauncher.launch(openDocIntent("*/*"))
-                                        },
-                                        index = 1,
-                                        count = 4
-                                    )
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Driver de GPU", "GPU driver"),
-                                        subtitle = driverSubtitle,
-                                        primaryLabel = t("Importar", "Import"),
-                                        onPrimaryClick = { pickDriverLauncher.launch(openDocIntent("*/*")) },
-                                        secondaryLabel = t("Quitar", "Remove"),
-                                        secondaryEnabled = hasCustomDriver,
-                                        onSecondaryClick = { removeDriver() },
-                                        index = 2,
-                                        count = 4
-                                    )
-                                }
-                                item {
-                                    ActionItemCard(
-                                        title = t("Registros de depuración", "Debug logs"),
-                                        primaryLabel = t("Exportar registros", "Export logs"),
-                                        primaryTonal = false,
-                                        onPrimaryClick = { exportLogs() },
-                                        index = 3,
-                                        count = 4
-                                    )
-                                }
-                            }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        if (activeTab == 0) {
+                            LaunchHeroCard()
+                        } else {
+                            CompactLaunchStrip()
                         }
+                        Spacer(Modifier.height(10.dp))
+                        TabPaneContent(
+                            navItems = navItems,
+                            reducedMotion = reducedMotion,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -651,13 +644,18 @@ class Launcher : ComponentActivity() {
             }
         }
 
-        // Save import source chooser dialog (stacked portrait actions).
+        // Save import source chooser dialog (stacked actions).
         if (showSaveImportDialog) {
             AlertDialog(
                 onDismissRequest = { showSaveImportDialog = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(28.dp),
-                title = { Text(t("Importar partidas", "Import saves")) },
+                title = {
+                    Text(
+                        t("Importar partidas", "Import saves"),
+                        modifier = Modifier.semantics { heading() }
+                    )
+                },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -720,14 +718,15 @@ class Launcher : ComponentActivity() {
                 onDismissRequest = { activeMessage = null },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(28.dp),
-                title = { Text(msg.title) },
+                title = { Text(msg.title, modifier = Modifier.semantics { heading() }) },
                 text = { Text(msg.message, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 confirmButton = {
                     FilledTonalButton(
                         onClick = { activeMessage = null },
-                        shapes = ButtonDefaults.shapes()
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("OK")
+                        Text(t("Aceptar", "OK"))
                     }
                 }
             )
@@ -737,14 +736,359 @@ class Launcher : ComponentActivity() {
     }
 
     @Composable
-    private fun OptionCardItem(key: String, index: Int, count: Int) {
+    private fun LaunchHeroCard() {
+        val ext = LocalP5rColors.current
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .drawBehind {
+                        // Persona 5 Royal diagonal crimson slash motif along the top-right edge.
+                        val slash = Path().apply {
+                            moveTo(size.width * 0.68f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width, size.height * 0.62f)
+                            lineTo(size.width * 0.84f, size.height * 0.62f)
+                            close()
+                        }
+                        drawPath(slash, color = ext.heroSlash)
+                    }
+                    .padding(18.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Persona 5 Royal",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() }
+                    )
+                    StatusPill(
+                        text = if (isReady) t("Listo", "Ready") else t("Configuración requerida", "Setup needed"),
+                        tone = if (isReady) StatusTone.READY else StatusTone.WARNING
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+                Spacer(Modifier.height(14.dp))
+                ExpressivePrimaryButton(
+                    text = playLabel,
+                    onClick = { onPlayClick() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun CompactLaunchStrip() {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Persona 5 Royal",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    StatusPill(
+                        text = if (isReady) t("Listo", "Ready") else t("Configuración requerida", "Setup needed"),
+                        tone = if (isReady) StatusTone.READY else StatusTone.WARNING
+                    )
+                }
+                ExpressivePrimaryButton(
+                    text = playLabel,
+                    compact = true,
+                    onClick = { onPlayClick() }
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun PermissionBannerCard() {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = LocalP5rColors.current.warnBg,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = t(
+                        "Concede primero el acceso a todos los archivos para guardar ajustes.",
+                        "Grant all-files access first so settings can be saved."
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalP5rColors.current.warnFg,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = { askAccess() },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(t("Dar permiso", "Grant access"))
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TabPaneContent(
+        navItems: List<NavDestination>,
+        reducedMotion: Boolean,
+        modifier: Modifier = Modifier
+    ) {
+        val touchOn = optionMap["NX_TOUCH_SHOW"]?.isOn(picks["NX_TOUCH_SHOW"] ?: 0) ?: true
+
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(initialAlpha = 1f) togetherWith fadeOut(targetAlpha = 1f)
+                } else {
+                    fadeIn() togetherWith fadeOut()
+                }
+            },
+            label = "tabPane",
+            modifier = modifier
+        ) { tab ->
+            LazyColumn(
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item {
+                    Text(
+                        text = navItems[tab].fullTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .padding(start = 2.dp, top = 4.dp, bottom = 10.dp)
+                            .semantics { heading() }
+                    )
+                }
+                when (tab) {
+                    0 -> {
+                        item {
+                            ActionItemCard(
+                                title = t("Archivo del juego (.nsp / .xci)", "Game file (.nsp / .xci)"),
+                                subtitle = gameSubtitle,
+                                primaryLabel = t("Elegir juego", "Choose game"),
+                                emphasized = true,
+                                onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
+                                index = 0,
+                                count = 2
+                            )
+                        }
+                        item {
+                            ActionItemCard(
+                                title = t("Claves (prod.keys)", "Keys (prod.keys)"),
+                                subtitle = keysSubtitle,
+                                primaryLabel = t("Elegir claves", "Choose keys"),
+                                emphasized = true,
+                                onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
+                                index = 1,
+                                count = 2
+                            )
+                        }
+                        item {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            CompactUtilityRow(
+                                title = t("Icono", "Icon"),
+                                subtitle = t(
+                                    "Crea un acceso directo en la pantalla de inicio con tu propia imagen",
+                                    "Create a home-screen shortcut with your own image"
+                                ),
+                                actionLabel = t("Elegir imagen", "Choose a picture"),
+                                onActionClick = { pickIconLauncher.launch(openDocIntent("image/*")) }
+                            )
+                        }
+                    }
+                    1 -> {
+                        if (!storageGranted) {
+                            item { PermissionBannerCard() }
+                        }
+                        item { SectionSubheading(t("Idioma y salida", "Language and output")) }
+                        item(key = "app_theme") {
+                            ConnectedChoiceCard(
+                                title = t("Tema de la app", "App theme"),
+                                labels = listOf(
+                                    t("Oscuro", "Dark"),
+                                    t("Claro", "Light"),
+                                    t("Sistema", "System default")
+                                ),
+                                selectedIndex = themeMode.ordinal,
+                                enabled = true,
+                                index = 0,
+                                count = 5,
+                                onSelect = { idx ->
+                                    val chosen = AppThemeMode.entries[idx]
+                                    themeMode = chosen
+                                    AppThemeMode.save(this@Launcher, chosen)
+                                }
+                            )
+                        }
+                        val g1 = listOf("language", "RESOLUTION", "NX_HUD_1080", "NX_STRETCH")
+                        g1.forEachIndexed { idx, key ->
+                            item(key = key) { OptionCardItem(key, idx + 1, g1.size + 1, enabled = storageGranted) }
+                        }
+                        item { SectionSubheading(t("Gráficos y rendimiento", "Graphics and performance")) }
+                        val g2 = listOf(
+                            "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
+                            "NX_NO_CROWD", "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
+                        )
+                        g2.forEachIndexed { idx, key ->
+                            item(key = key) { OptionCardItem(key, idx, g2.size, enabled = storageGranted) }
+                        }
+                    }
+                    2 -> {
+                        if (!storageGranted) {
+                            item { PermissionBannerCard() }
+                        }
+                        item { SectionSubheading(t("Disposición táctil", "Touch layout")) }
+                        val g1 = listOf("NX_TOUCH_SHOW", "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY")
+                        g1.forEachIndexed { idx, key ->
+                            val itemEnabled = storageGranted && (key == "NX_TOUCH_SHOW" || touchOn)
+                            item(key = key) { OptionCardItem(key, idx, g1.size + 1, enabled = itemEnabled) }
+                        }
+                        item {
+                            ActionItemCard(
+                                title = t("Posición de los controles", "Controls position"),
+                                primaryLabel = t("Mover", "Move"),
+                                primaryEnabled = storageGranted && touchOn,
+                                onPrimaryClick = {
+                                    if (!hasAccess()) askAccess()
+                                    else {
+                                        save()
+                                        controlsEditorLauncher.launch(Intent(this@Launcher, ControlsEditor::class.java))
+                                    }
+                                },
+                                index = g1.size,
+                                count = g1.size + 1
+                            )
+                        }
+                        item { SectionSubheading(t("Sensibilidad y mando", "Sensitivity and gamepad")) }
+                        val g2 = listOf("NX_STICK_SENSITIVITY", "NX_CAMERA_SENSITIVITY", "NX_GAMEPAD_LAYOUT")
+                        g2.forEachIndexed { idx, key ->
+                            val itemEnabled = storageGranted && (key == "NX_GAMEPAD_LAYOUT" || touchOn)
+                            item(key = key) { OptionCardItem(key, idx, g2.size, enabled = itemEnabled) }
+                        }
+                    }
+                    3 -> {
+                        item {
+                            ActionItemCard(
+                                title = t("Partidas guardadas", "Saves"),
+                                subtitle = savesSubtitle,
+                                primaryLabel = t("Importar", "Import"),
+                                onPrimaryClick = {
+                                    if (!hasAccess()) askAccess() else showSaveImportDialog = true
+                                },
+                                secondaryLabel = t("Exportar", "Export"),
+                                secondaryEnabled = storageGranted && hasSaves,
+                                onSecondaryClick = {
+                                    if (!hasAccess()) askAccess() else exportSaves()
+                                },
+                                index = 0,
+                                count = 3
+                            )
+                        }
+                        item {
+                            ActionItemCard(
+                                title = t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
+                                subtitle = cpkSubtitle,
+                                primaryLabel = t("Importar CPK", "Import CPK"),
+                                onPrimaryClick = {
+                                    if (!hasAccess()) askAccess()
+                                    else pickCpkLauncher.launch(openDocIntent("*/*"))
+                                },
+                                secondaryLabel = t("Quitar", "Remove"),
+                                secondaryEnabled = storageGranted && hasCpkMod,
+                                onSecondaryClick = { removeCpk() },
+                                index = 1,
+                                count = 3
+                            )
+                        }
+                        item {
+                            ActionItemCard(
+                                title = t("Driver de GPU", "GPU driver"),
+                                subtitle = driverSubtitle,
+                                primaryLabel = t("Importar", "Import"),
+                                onPrimaryClick = { pickDriverLauncher.launch(openDocIntent("*/*")) },
+                                secondaryLabel = t("Quitar", "Remove"),
+                                secondaryEnabled = hasCustomDriver,
+                                onSecondaryClick = { removeDriver() },
+                                index = 2,
+                                count = 3
+                            )
+                        }
+                        item {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            CompactUtilityRow(
+                                title = t("Registros de depuración", "Debug logs"),
+                                actionLabel = t("Exportar registros", "Export logs"),
+                                onActionClick = {
+                                    if (!hasAccess()) askAccess() else exportLogs()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun OptionCardItem(key: String, index: Int, count: Int, enabled: Boolean = true) {
         val def = optionMap[key] ?: return
         val pick = picks[key] ?: def.defaultPick
+        val sub = if (def.subtitleEs != null && def.subtitleEn != null) t(def.subtitleEs, def.subtitleEn) else null
 
         when {
             def.isSwitch -> SwitchSettingCard(
                 title = t(def.es, def.en),
+                subtitle = sub,
                 checked = def.isOn(pick),
+                enabled = enabled,
                 index = index,
                 count = count,
                 onCheckedChange = { checked ->
@@ -754,8 +1098,10 @@ class Launcher : ComponentActivity() {
             )
             def.values.size <= 4 -> ConnectedChoiceCard(
                 title = t(def.es, def.en),
+                subtitle = sub,
                 labels = def.labels(),
                 selectedIndex = pick,
+                enabled = enabled,
                 index = index,
                 count = count,
                 onSelect = { selected ->
@@ -766,6 +1112,7 @@ class Launcher : ComponentActivity() {
             else -> PickerSettingCard(
                 title = t(def.es, def.en),
                 currentLabel = def.labelAt(pick),
+                enabled = enabled,
                 index = index,
                 count = count,
                 onClick = { activePickerKey = key }
@@ -780,7 +1127,7 @@ class Launcher : ComponentActivity() {
         }
         if (gameUri() != null) {
             when {
-                !gameReadable() -> pickGameLauncher.launch(openDocIntent("*/*"))
+                !gameReadableState -> pickGameLauncher.launch(openDocIntent("*/*"))
                 !hasKeys() -> pickKeysLauncher.launch(openDocIntent("*/*", multiple = true))
                 !prepared() -> prepare()
                 openGameForRuntime() -> {
@@ -795,8 +1142,18 @@ class Launcher : ComponentActivity() {
             pickGameLauncher.launch(openDocIntent("*/*"))
             return
         }
-        if (wrongBuild() != null) {
+        val bad = wrongBuild()
+        if (bad != null) {
             refresh()
+            tell(
+                t("Versión aún incompatible", "Build still incompatible"),
+                Lang.f(
+                    "Almacenamiento interno/%s/exefs/main no es Persona 5 Royal 1.0.0 (build %s). Copia el exefs del juego base, sin la actualización.",
+                    "Internal storage/%s/exefs/main is not Persona 5 Royal 1.0.0 (build %s). Copy the exefs of the base game, without the update.",
+                    DATA,
+                    bad
+                )
+            )
             return
         }
         save()
@@ -804,7 +1161,11 @@ class Launcher : ComponentActivity() {
     }
 
     private fun refresh() {
-        load()
+        val gen = refreshGen.incrementAndGet()
+        val access = hasAccess()
+        storageGranted = access
+        if (access) load()
+
         for (o in optionDefs) {
             var v = config[o.key]
             if (o.key == "RESOLUTION" && v == null) {
@@ -827,67 +1188,103 @@ class Launcher : ComponentActivity() {
         keysSubtitle = if (hasKeys()) t("Instalado", "Installed") else t("Falta", "Missing")
         showDriver()
 
-        var ready = false
-        when {
-            !hasAccess() -> {
-                statusMessage = t(
-                    "Hace falta el permiso de acceso a todos los archivos para leer los datos del juego.",
-                    "All-files access is needed to read the game data."
-                )
-                playLabel = t("Dar permiso", "Grant access")
+        Thread {
+            val readable = if (gameUri() != null) checkGameReadableBlocking() else false
+            val isPrep = if (access && gameUri() != null) prepared() else false
+            val dataPresent = if (access) hasData() else false
+            val badBuild = if (access && dataPresent) wrongBuild() else null
+            val saveDir = SaveFiles.saveDir()
+            val slotCount = if (access && saveDir.isDirectory) {
+                saveDir.listFiles()?.count { it.isDirectory && it.name.startsWith("DATA") } ?: 0
+            } else 0
+            val anySaveFiles = if (access && saveDir.isDirectory) {
+                (saveDir.listFiles()?.any { it.isFile || (it.isDirectory && !(it.listFiles().isNullOrEmpty())) }) == true
+            } else false
+            val cpkInstalled = access && cpkModFile().isFile
+
+            runOnUiThread {
+                if (refreshGen.get() != gen || isFinishing || isDestroyed) return@runOnUiThread
+                gameReadableState = readable
+                hasSaves = anySaveFiles
+                savesSubtitle = when {
+                    !anySaveFiles -> t("Sin partidas todavía", "No saves yet")
+                    slotCount > 0 -> Lang.f("%d ranuras", "%d save slots", slotCount)
+                    else -> t("solo ajustes del sistema", "system settings only")
+                }
+                hasCpkMod = cpkInstalled
+                cpkSubtitle = if (cpkInstalled) {
+                    t("Instalado (PATCH1.CPK)", "Installed (PATCH1.CPK)")
+                } else {
+                    t("No instalado", "Not installed")
+                }
+
+                var ready = false
+                when {
+                    !access -> {
+                        statusMessage = t(
+                            "Hace falta el permiso de acceso a todos los archivos para leer los datos del juego.",
+                            "All-files access is needed to read the game data."
+                        )
+                        playLabel = t("Dar permiso", "Grant access")
+                    }
+                    gameUri() != null && !readable -> {
+                        statusMessage = Lang.f(
+                            "Ya no se puede leer el archivo del juego (%s): vuelve a elegirlo.",
+                            "The game file can no longer be read (%s): choose it again.",
+                            gameName()
+                        )
+                        playLabel = t("Elegir el juego", "Choose the game")
+                    }
+                    gameUri() != null && !hasKeys() -> {
+                        statusMessage = t("Falta tu archivo prod.keys.", "Your prod.keys file is missing.")
+                        playLabel = t("Elegir prod.keys", "Choose prod.keys")
+                    }
+                    gameUri() != null && !isPrep -> {
+                        statusMessage = Lang.f(
+                            "Juego: %s. Falta prepararlo: solo una vez, unos minutos.",
+                            "Game: %s. It needs preparing: once, a few minutes.",
+                            gameName()
+                        )
+                        playLabel = t("Preparar el juego", "Prepare the game")
+                    }
+                    gameUri() != null -> {
+                        statusMessage = Lang.f("Juego listo: %s", "Game ready: %s", gameName())
+                        playLabel = t("Jugar", "Play")
+                        ready = true
+                    }
+                    !dataPresent -> {
+                        statusMessage = t(
+                            "Elige el archivo de tu juego (.nsp o .xci de Persona 5 Royal 1.0.0) y tu prod.keys.",
+                            "Choose your game file (a Persona 5 Royal 1.0.0 .nsp or .xci) and your prod.keys."
+                        )
+                        playLabel = t("Elegir el juego", "Choose the game")
+                    }
+                    badBuild != null -> {
+                        statusMessage = Lang.f(
+                            "Almacenamiento interno/%s/exefs/main no es Persona 5 Royal 1.0.0 (build %s). Copia el exefs del juego base, sin la actualización.",
+                            "Internal storage/%s/exefs/main is not Persona 5 Royal 1.0.0 (build %s). Copy the exefs of the base game, without the update.",
+                            DATA,
+                            badBuild
+                        )
+                        playLabel = t("Volver a buscar", "Look again")
+                    }
+                    else -> {
+                        statusMessage = Lang.f("Datos listos: %s", "Data ready: %s", dataDir().path)
+                        playLabel = t("Jugar", "Play")
+                        ready = true
+                    }
+                }
+                isReady = ready
             }
-            gameUri() != null && !gameReadable() -> {
-                statusMessage = Lang.f(
-                    "Ya no se puede leer el archivo del juego (%s): vuelve a elegirlo.",
-                    "The game file can no longer be read (%s): choose it again.",
-                    gameName()
-                )
-                playLabel = t("Elegir el juego", "Choose the game")
-            }
-            gameUri() != null && !hasKeys() -> {
-                statusMessage = t("Falta tu archivo prod.keys.", "Your prod.keys file is missing.")
-                playLabel = t("Elegir prod.keys", "Choose prod.keys")
-            }
-            gameUri() != null && !prepared() -> {
-                statusMessage = Lang.f(
-                    "Juego: %s. Falta prepararlo: solo una vez, unos minutos.",
-                    "Game: %s. It needs preparing: once, a few minutes.",
-                    gameName()
-                )
-                playLabel = t("Preparar el juego", "Prepare the game")
-            }
-            gameUri() != null -> {
-                statusMessage = Lang.f("Juego listo: %s", "Game ready: %s", gameName())
-                playLabel = t("Jugar", "Play")
-                ready = true
-            }
-            !hasData() -> {
-                statusMessage = t(
-                    "Elige el archivo de tu juego (.nsp o .xci de Persona 5 Royal 1.0.0) y tu prod.keys.",
-                    "Choose your game file (a Persona 5 Royal 1.0.0 .nsp or .xci) and your prod.keys."
-                )
-                playLabel = t("Elegir el juego", "Choose the game")
-            }
-            wrongBuild() != null -> {
-                statusMessage = Lang.f(
-                    "Almacenamiento interno/%s/exefs/main no es Persona 5 Royal 1.0.0 (build %s). Copia el exefs del juego base, sin la actualización.",
-                    "Internal storage/%s/exefs/main is not Persona 5 Royal 1.0.0 (build %s). Copy the exefs of the base game, without the update.",
-                    DATA,
-                    wrongBuild()
-                )
-                playLabel = t("Volver a buscar", "Look again")
-            }
-            else -> {
-                statusMessage = Lang.f("Datos listos: %s", "Data ready: %s", dataDir().path)
-                playLabel = t("Jugar", "Play")
-                ready = true
-            }
-        }
-        isReady = ready
+        }.start()
     }
 
     private fun tell(title: String, message: String) {
         if (!isFinishing && !isDestroyed) activeMessage = DialogMessage(title, message)
+    }
+
+    private fun notifySnack(message: String) {
+        if (!isFinishing && !isDestroyed) snackbarMessage = message
     }
 
     private fun onGamePicked(uri: Uri) {
@@ -918,40 +1315,53 @@ class Launcher : ComponentActivity() {
         } else {
             data.data?.let { uris.add(it) }
         }
-        var prod = false
-        for (uri in uris) {
-            val name = displayName(uri).lowercase(Locale.ROOT)
-            val target = if (name.contains("title")) "title.keys" else "prod.keys"
-            try {
-                contentResolver.openInputStream(uri)?.use { inp ->
-                    val buf = ByteArray(1 shl 20)
-                    var n = 0
-                    while (n < buf.size) {
-                        val r = inp.read(buf, n, buf.size - n)
-                        if (r <= 0) break
-                        n += r
+        if (uris.isEmpty()) {
+            refresh()
+            return
+        }
+        busyMessage = t("Verificando claves…", "Processing keys…")
+        Thread {
+            var installedAny = false
+            for (uri in uris) {
+                val name = displayName(uri).lowercase(Locale.ROOT)
+                val target = if (name.contains("title")) "title.keys" else "prod.keys"
+                try {
+                    contentResolver.openInputStream(uri)?.use { inp ->
+                        val buf = ByteArray(1 shl 20)
+                        var n = 0
+                        while (n < buf.size) {
+                            val r = inp.read(buf, n, buf.size - n)
+                            if (r <= 0) break
+                            n += r
+                        }
+                        val text = String(buf, 0, n, Charsets.UTF_8)
+                        if (target == "prod.keys" && !text.contains("header_key") && !text.contains("master_key_00")) {
+                            return@use
+                        }
+                        val f = keysFile(this, target)
+                        f.parentFile?.mkdirs()
+                        FileOutputStream(f).use { it.write(buf, 0, n) }
+                        installedAny = true
                     }
-                    val text = String(buf, 0, n, Charsets.UTF_8)
-                    if (target == "prod.keys" && !text.contains("header_key") && !text.contains("master_key_00")) {
-                        return@use
-                    }
-                    val f = keysFile(this, target)
-                    f.parentFile?.mkdirs()
-                    FileOutputStream(f).use { it.write(buf, 0, n) }
-                    if (target == "prod.keys") prod = true
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
-        }
-        if (!prod && !hasKeys()) {
-            tell(
-                t("Claves no válidas", "Not a keys file"),
-                t(
-                    "Ese archivo no tiene las claves (header_key). Elige el prod.keys de tu consola.",
-                    "That file has no keys (header_key). Choose your console's prod.keys."
-                )
-            )
-        }
+            runOnUiThread {
+                busyMessage = null
+                refresh()
+                if (!installedAny) {
+                    tell(
+                        t("Claves no válidas", "Not a keys file"),
+                        t(
+                            "Ese archivo no tiene las claves (header_key). Elige el prod.keys de tu consola.",
+                            "That file has no keys (header_key). Choose your console's prod.keys."
+                        )
+                    )
+                } else {
+                    notifySnack(t("Claves instaladas", "Keys installed"))
+                }
+            }
+        }.start()
     }
 
     private fun prepare() {
@@ -976,40 +1386,52 @@ class Launcher : ComponentActivity() {
     }
 
     private fun onIconPicked(uri: Uri) {
-        try {
-            val src = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                ?: throw IllegalArgumentException("not a picture")
-            val side = minOf(src.width, src.height)
-            val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-            val icon = Bitmap.createScaledBitmap(square, 432, 432, true)
-            val sm = getSystemService(ShortcutManager::class.java)
-            if (sm == null || !sm.isRequestPinShortcutSupported) {
-                tell(
-                    t("Icono", "Icon"),
-                    t("Tu pantalla de inicio no admite accesos directos.", "Your home screen does not support shortcuts.")
-                )
-                return
+        busyMessage = t("Preparando icono…", "Preparing icon…")
+        Thread {
+            try {
+                val src = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    ?: throw IllegalArgumentException("not a picture")
+                val side = minOf(src.width, src.height)
+                val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+                val icon = Bitmap.createScaledBitmap(square, 432, 432, true)
+                if (square != src) square.recycle()
+                src.recycle()
+                runOnUiThread {
+                    busyMessage = null
+                    val sm = getSystemService(ShortcutManager::class.java)
+                    if (sm == null || !sm.isRequestPinShortcutSupported) {
+                        icon.recycle()
+                        tell(
+                            t("Icono", "Icon"),
+                            t("Tu pantalla de inicio no admite accesos directos.", "Your home screen does not support shortcuts.")
+                        )
+                        return@runOnUiThread
+                    }
+                    val launch = Intent(this, Launcher::class.java).setAction(Intent.ACTION_MAIN)
+                    val info = ShortcutInfo.Builder(this, "picture_${System.currentTimeMillis()}")
+                        .setShortLabel("P5R")
+                        .setLongLabel("Persona 5 Royal")
+                        .setIcon(Icon.createWithAdaptiveBitmap(icon))
+                        .setIntent(launch)
+                        .build()
+                    sm.requestPinShortcut(info, null)
+                    tell(
+                        t("Icono", "Icon"),
+                        t(
+                            "Acepta el aviso para poner el acceso directo con tu imagen en la pantalla de inicio. " +
+                                "El icono del cajón de apps no cambia: Android no deja que una app cambie el suyo.",
+                            "Accept the prompt to put the shortcut with your picture on the home screen. The icon in the app " +
+                                "drawer stays: Android does not let an app change its own."
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    busyMessage = null
+                    tell(t("Icono", "Icon"), t("No se pudo usar esa imagen.", "That picture could not be used."))
+                }
             }
-            val launch = Intent(this, Launcher::class.java).setAction(Intent.ACTION_MAIN)
-            val info = ShortcutInfo.Builder(this, "picture_${System.currentTimeMillis()}")
-                .setShortLabel("P5R")
-                .setLongLabel("Persona 5 Royal")
-                .setIcon(Icon.createWithAdaptiveBitmap(icon))
-                .setIntent(launch)
-                .build()
-            sm.requestPinShortcut(info, null)
-            tell(
-                t("Icono", "Icon"),
-                t(
-                    "Acepta el aviso para poner el acceso directo con tu imagen en la pantalla de inicio. " +
-                        "El icono del cajón de apps no cambia: Android no deja que una app cambie el suyo.",
-                    "Accept the prompt to put the shortcut with your picture on the home screen. The icon in the app " +
-                        "drawer stays: Android does not let an app change its own."
-                )
-            )
-        } catch (_: Exception) {
-            tell(t("Icono", "Icon"), t("No se pudo usar esa imagen.", "That picture could not be used."))
-        }
+        }.start()
     }
 
     private fun askAccess() {
@@ -1090,7 +1512,14 @@ class Launcher : ComponentActivity() {
         if (activeDriver().isEmpty()) return
         driverDir().listFiles()?.forEach { it.delete() }
         showDriver()
-        Toast.makeText(this, t("Driver del sistema activado", "System driver restored"), Toast.LENGTH_LONG).show()
+        notifySnack(t("Driver del sistema activado", "System driver restored"))
+    }
+
+    private fun removeCpk() {
+        val f = cpkModFile()
+        if (f.exists()) f.delete()
+        refresh()
+        notifySnack(t("Mod CPK eliminado", "CPK mod removed"))
     }
 
     private fun copyStream(inp: InputStream, dest: File) {
@@ -1107,14 +1536,19 @@ class Launcher : ComponentActivity() {
     private fun importDriver(uri: Uri) {
         busyMessage = t("Importando driver...", "Importing driver...")
         Thread {
+            val stageDir = File(filesDir, "gpu_driver_stage")
             try {
+                if (stageDir.exists()) stageDir.deleteRecursively()
+                stageDir.mkdirs()
+
                 val picked = displayName(uri)
-                val dir = driverDir()
-                dir.listFiles()?.forEach { it.delete() }
                 val libName: String? = if (picked.lowercase(Locale.ROOT).endsWith(".zip")) {
                     var soEntry: String? = null
                     var wanted: String? = null
-                    ZipInputStream(contentResolver.openInputStream(uri) ?: throw IOException("Cannot open file")).use { zin ->
+                    ZipInputStream(
+                        contentResolver.openInputStream(uri)
+                            ?: throw IOException(t("No se pudo abrir el archivo seleccionado", "Cannot open selected game file"))
+                    ).use { zin ->
                         while (true) {
                             val e = zin.nextEntry ?: break
                             if (e.isDirectory) continue
@@ -1131,20 +1565,28 @@ class Launcher : ComponentActivity() {
                                     .matcher(bo.toString("UTF-8"))
                                 if (m.find()) wanted = m.group(1)
                             } else if (base.endsWith(".so")) {
-                                copyStream(zin, File(dir, base))
+                                copyStream(zin, File(stageDir, base))
                                 if (soEntry == null) soEntry = base
                             }
                         }
                     }
-                    if (wanted != null && File(dir, wanted).exists()) wanted else soEntry
+                    if (wanted != null && File(stageDir, wanted).exists()) wanted else soEntry
                 } else {
                     val name = if (picked.endsWith(".so")) picked else "$picked.so"
-                    val inp = contentResolver.openInputStream(uri) ?: throw IOException("Cannot open selected file")
-                    inp.use { copyStream(it, File(dir, name)) }
+                    val inp = contentResolver.openInputStream(uri)
+                        ?: throw IOException(t("No se pudo abrir el archivo seleccionado", "Cannot open selected game file"))
+                    inp.use { copyStream(it, File(stageDir, name)) }
                     name
                 }
                 if (libName == null) throw IOException(t("No hay ningún .so dentro", "No .so file inside"))
-                FileWriter(File(dir, "active.txt")).use { it.write("$libName\n") }
+                FileWriter(File(stageDir, "active.txt")).use { it.write("$libName\n") }
+
+                // Replace active driver atomically only after staging succeeded.
+                val targetDir = driverDir()
+                targetDir.listFiles()?.forEach { it.delete() }
+                stageDir.listFiles()?.forEach { f -> f.renameTo(File(targetDir, f.name)) }
+                stageDir.deleteRecursively()
+
                 runOnUiThread {
                     busyMessage = null
                     showDriver()
@@ -1158,9 +1600,10 @@ class Launcher : ComponentActivity() {
                     )
                 }
             } catch (e: Exception) {
+                stageDir.deleteRecursively()
                 runOnUiThread {
                     busyMessage = null
-                    tell(t("No se pudo importar el driver", "Driver import failed"), e.message.toString())
+                    tell(t("No se pudo importar el driver", "Driver import failed"), safeErr(e))
                 }
             }
         }.start()
@@ -1173,31 +1616,26 @@ class Launcher : ComponentActivity() {
                 val cpkDir = File(dataDir(), "mods/translation/romfs/CPK")
                 if (!cpkDir.exists()) cpkDir.mkdirs()
                 val dest = File(cpkDir, "PATCH1.CPK")
-                val inp = contentResolver.openInputStream(uri) ?: throw IOException("Cannot open selected file")
+                val inp = contentResolver.openInputStream(uri)
+                    ?: throw IOException(t("No se pudo abrir el archivo seleccionado", "Cannot open selected game file"))
                 inp.use { copyStream(it, dest) }
                 runOnUiThread {
                     busyMessage = null
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this,
-                            t(
-                                "Traducción instalada en mods/translation/ (PATCH1.CPK)",
-                                "Translation installed to mods/translation/ (as PATCH1.CPK)"
-                            ),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                    refresh()
+                    notifySnack(
+                        t(
+                            "Traducción instalada en mods/translation/ (PATCH1.CPK)",
+                            "Translation installed to mods/translation/ (as PATCH1.CPK)"
+                        )
+                    )
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     busyMessage = null
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this,
-                            Lang.f("Error al importar CPK: %s", "Error importing CPK: %s", e.message.toString()),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                    tell(
+                        t("Traducción / Paquete (.cpk)", "Translation / CPK mod"),
+                        Lang.f("Error al importar CPK: %s", "Error importing CPK: %s", safeErr(e))
+                    )
                 }
             }
         }.start()
@@ -1211,6 +1649,7 @@ class Launcher : ComponentActivity() {
                 else SaveFiles.importTree(contentResolver, uri)
                 runOnUiThread {
                     busyMessage = null
+                    refresh()
                     if (r == null) {
                         tell(
                             t("No hay partidas", "No saves found"),
@@ -1241,7 +1680,7 @@ class Launcher : ComponentActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     busyMessage = null
-                    tell(t("No se pudo importar", "Import failed"), e.message.toString())
+                    tell(t("No se pudo importar", "Import failed"), safeErr(e))
                 }
             }
         }.start()
@@ -1271,7 +1710,7 @@ class Launcher : ComponentActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     busyMessage = null
-                    tell(t("No se pudo exportar", "Export failed"), e.message.toString())
+                    tell(t("No se pudo exportar", "Export failed"), safeErr(e))
                 }
             }
         }.start()
@@ -1299,7 +1738,7 @@ class Launcher : ComponentActivity() {
                         }
                     }
                 } catch (e: Exception) {
-                    sb.append("logcat capture error: ${e.message}\n")
+                    sb.append("logcat capture error: ${safeErr(e)}\n")
                 }
 
                 for (name in listOf("nx.log", "nx.log.prev")) {
@@ -1319,11 +1758,9 @@ class Launcher : ComponentActivity() {
                 runOnUiThread {
                     busyMessage = null
                     if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this,
-                            t("Registros exportados a Download/p5r-log.txt", "Logs exported to Download/p5r-log.txt"),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        notifySnack(
+                            t("Registros exportados a Download/p5r-log.txt", "Logs exported to Download/p5r-log.txt")
+                        )
                         val logUri = Uri.parse("content://$packageName.logprovider${out.absolutePath}")
                         val share = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -1338,13 +1775,10 @@ class Launcher : ComponentActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     busyMessage = null
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(
-                            this,
-                            Lang.f("Error al exportar registros: %s", "Error exporting logs: %s", e.message.toString()),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                    tell(
+                        t("Registros de depuración", "Debug logs"),
+                        Lang.f("Error al exportar registros: %s", "Error exporting logs: %s", safeErr(e))
+                    )
                 }
             }
         }.start()

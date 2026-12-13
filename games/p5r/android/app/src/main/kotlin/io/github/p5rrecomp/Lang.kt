@@ -9,7 +9,6 @@ import java.util.Locale
 object Lang {
     private val COLUMNS = arrayOf("fr", "de", "it", "pt", "ja", "ko", "zh-Hans", "zh-Hant")
     private val TABLE = HashMap<String, Array<String>>()
-    private val DEVICE: String = device()
 
     fun device(): String {
         val l = Locale.getDefault()
@@ -26,12 +25,16 @@ object Lang {
     }
 
     fun t(spanish: String, english: String): String {
-        if (DEVICE == "es") return spanish
-        if (DEVICE == "en") return english
+        val dev = device()
+        if (dev == "es") return spanish
+        if (dev == "en") return english
         val row = TABLE[english] ?: return english
-        val idx = COLUMNS.indexOf(DEVICE)
+        val idx = COLUMNS.indexOf(dev)
         return if (idx in row.indices) row[idx] else english
     }
+
+    internal fun allEntries(): Map<String, Array<String>> = TABLE
+    internal fun columnCount(): Int = COLUMNS.size
 
     fun f(spanish: String, english: String, vararg args: Any?): String =
         String.format(Locale.getDefault(), t(spanish, english), *args)
@@ -411,5 +414,131 @@ object Lang {
         put("System", "Système", "System", "Sistema", "Sistema", "システム", "시스템", "系统默认", "系統預設")
         put("Setup", "Config.", "Setup", "Config.", "Config.", "設定", "설정", "设置", "設定")
         put("Data", "Données", "Daten", "Dati", "Dados", "データ", "데이터", "数据", "資料")
+        // Audit UI/UX additions: theme, permissions, states, CTAs, free controls editor
+        put("OK", "OK", "OK", "OK", "OK", "OK", "확인", "确定", "確定")
+        put("Retry", "Réessayer", "Erneut versuchen", "Riprova", "Tentar novamente", "再試行", "다시 시도", "重试", "重試")
+        put("Cannot open selected game file", "Impossible d'ouvrir le fichier de jeu sélectionné",
+                "Ausgewählte Spieldatei kann nicht geöffnet werden", "Impossibile aprire il file di gioco selezionato",
+                "Não foi possível abrir o arquivo do jogo selecionado", "選択したゲームファイルを開けません",
+                "선택한 게임 파일을 열 수 없습니다", "无法打开所选游戏文件", "無法開啟所選遊戲檔案")
+        put("Unknown error", "Erreur inconnue", "Unbekannter Fehler", "Errore sconosciuto", "Erro desconhecido",
+                "不明なエラー", "알 수 없는 오류", "未知错误", "未知錯誤")
+        put("App theme", "Thème de l'application", "App-Design", "Tema dell'app", "Tema do app",
+                "アプリテーマ", "앱 테마", "应用主题", "應用程式主題")
+        put("Dark", "Sombre", "Dunkel", "Scuro", "Escuro", "ダーク", "다크", "深色", "深色")
+        put("Light", "Clair", "Hell", "Chiaro", "Claro", "ライト", "라이트", "浅色", "淺色")
+        put("System default", "Système", "Systemstandard", "Predefinito di sistema", "Padrão do sistema",
+                "システム設定", "시스템 기본값", "跟随系统", "跟隨系統")
+        put("Choose game", "Choisir le jeu", "Spiel wählen", "Scegli gioco", "Escolher jogo",
+                "ゲームを選択", "게임 선택", "选择游戏", "選擇遊戲")
+        put("Choose keys", "Choisir les clés", "Schlüssel wählen", "Scegli chiavi", "Escolher chaves",
+                "キーを選択", "키 선택", "选择密钥", "選擇金鑰")
+        put("Create a home-screen shortcut with your own image",
+                "Créer un raccourci d'écran d'accueil avec votre propre image",
+                "Startbildschirm-Verknüpfung mit eigenem Bild erstellen",
+                "Crea una scorciatoia sulla schermata Home con la tua immagine",
+                "Crie um atalho na tela inicial com a sua imagem",
+                "お好みの画像でホーム画面ショートカットを作成します",
+                "원하는 이미지로 홈 화면 바로가기를 만듭니다",
+                "使用自定义图片创建主屏幕快捷方式",
+                "使用自訂圖片建立主畫面捷徑")
+        put("Grant all-files access first so settings can be saved.",
+                "Autorisez d'abord l'accès à tous les fichiers pour enregistrer les réglages.",
+                "Erlaube zuerst den Zugriff auf alle Dateien, damit Einstellungen gespeichert werden.",
+                "Concedi prima l'accesso a tutti i file per salvare le impostazioni.",
+                "Permita o acesso a todos os arquivos primeiro para salvar as configurações.",
+                "設定を保存するには、先にすべてのファイルへのアクセスを許可してください。",
+                "설정을 저장하려면 먼저 모든 파일 액세스 권한을 허용하세요.",
+                "请先授予所有文件访问权限以保存设置。",
+                "請先授予所有檔案存取權以儲存設定。")
+        put("Show and respond to touch controls in game",
+                "Afficher et activer les commandes tactiles en jeu",
+                "Touch-Steuerung im Spiel anzeigen und verwenden",
+                "Mostra e attiva i comandi touch in gioco",
+                "Exibir e ativar os controles táteis no jogo",
+                "ゲーム内でタッチ操作を表示して有効にします",
+                "게임에서 터치 컨트롤을 표시하고 사용합니다",
+                "在游戏中显示并响应触屏按键",
+                "在遊戲中顯示並回應觸控按鍵")
+        put("Keep touch areas active while buttons stay invisible",
+                "Garder les zones tactiles actives tout en masquant les boutons",
+                "Touch-Bereiche aktiv lassen, während Tasten unsichtbar bleiben",
+                "Mantieni attive le aree touch con i pulsanti invisibili",
+                "Manter as áreas táteis ativas com os botões invisíveis",
+                "ボタンを非表示にしたままタッチ入力のみ有効にします",
+                "버튼을 숨긴 채 터치 입력 영역만 유지합니다",
+                "隐藏按键图标，但保留触屏点击区域",
+                "隱藏按鍵圖示，但保留觸控點擊區域")
+        put("No saves yet", "Aucune sauvegarde", "Noch keine Spielstände", "Nessun salvataggio",
+                "Ainda sem jogos salvos", "セーブデータなし", "저장 데이터 없음", "暂无存档", "尚無存檔")
+        put("%d save slots", "%d emplacements", "%d Spielstände", "%d slot di salvataggio",
+                "%d espaços salvos", "セーブスロット %d 件", "저장 슬롯 %d개", "%d 个存档位", "%d 個存檔位")
+        put("Installed (PATCH1.CPK)", "Installé (PATCH1.CPK)", "Installiert (PATCH1.CPK)",
+                "Installato (PATCH1.CPK)", "Instalado (PATCH1.CPK)", "インストール済み (PATCH1.CPK)",
+                "설치됨 (PATCH1.CPK)", "已安装 (PATCH1.CPK)", "已安裝 (PATCH1.CPK)")
+        put("Not installed", "Non installé", "Nicht installiert", "Non installato", "Não instalado",
+                "未インストール", "설치되지 않음", "未安装", "未安裝")
+        put("CPK mod removed", "Mod CPK retiré", "CPK-Mod entfernt", "Mod CPK rimossa",
+                "Mod CPK removido", "CPK MODを削除しました", "CPK 모드가 제거되었습니다",
+                "已移除 CPK 模组", "已移除 CPK 模組")
+        put("Processing keys…", "Vérification des clés…", "Schlüssel werden geprüft…",
+                "Verifica delle chiavi…", "Verificando chaves…", "キーを確認中…",
+                "키 확인 중…", "正在验证密钥…", "正在驗證金鑰…")
+        put("Preparing icon…", "Préparation de l'icône…", "Symbol wird vorbereitet…",
+                "Preparazione dell'icona…", "Preparando ícone…", "アイコンを準備中…",
+                "아이콘 준비 중…", "正在准备图标…", "正在準備圖示…")
+        put("Build still incompatible", "Version toujours incompatible", "Version weiterhin inkompatibel",
+                "Versione ancora incompatibile", "Versão ainda incompatível", "ビルドがまだ一致しません",
+                "빌드가 여전히 호환되지 않습니다", "版本仍不兼容", "版本仍不相容")
+        put("Stick", "Stick", "Stick", "Stick", "Stick", "スティック", "스틱", "摇杆", "搖桿")
+        put("Free move", "Déplacement libre", "Frei bewegen", "Spostamento libero", "Movimento livre",
+                "自由移動", "자유 이동", "自由移动", "自由移動")
+        put("Link D-pad / ABXY", "Lier croix / ABXY", "Steuerkreuz / ABXY koppeln", "Collega croce / ABXY",
+                "Agrupar D-pad / ABXY", "十字・ABXY連動", "십자키/ABXY 묶기", "联动十字键/ABXY", "連動十字鍵/ABXY")
+        put("Size", "Taille", "Größe", "Dimensione", "Tamanho", "サイズ", "크기", "大小", "大小")
+        put("Reset button", "Réinit. bouton", "Taste zurücksetzen", "Ripristina tasto", "Redefinir botão",
+                "このボタンを戻す", "버튼 초기화", "重置此按键", "重設此按鍵")
+        put("Hide bar", "Masquer", "Ausblenden", "Nascondi", "Ocultar", "隠す", "숨기기", "隐藏工具栏", "隱藏工具列")
+        put("Show toolbar", "Afficher la barre", "Leiste anzeigen", "Mostra barra", "Mostrar barra",
+                "ツールバーを表示", "도구 모음 표시", "显示工具栏", "顯示工具列")
+        put("Selected: %s", "Sélectionné : %s", "Ausgewählt: %s", "Selezionato: %s", "Selecionado: %s",
+                "選択中：%s", "선택됨: %s", "已选择：%s", "已選擇：%s")
+        put("Tap and drag any control freely. Drag slider to resize selected control.",
+                "Touchez et déplacez librement chaque commande. Utilisez le curseur pour redimensionner.",
+                "Tippe und ziehe jede Taste frei. Nutze den Regler für die Größe der ausgewählten Taste.",
+                "Tocca e trascina liberamente ogni comando. Usa il cursore per ridimensionarlo.",
+                "Toque e arraste cada controle livremente. Use o controle deslizante para redimensionar.",
+                "各ボタンを自由にドラッグ移動できます。スライダーで選択中のボタンの大きさを調整します。",
+                "모든 컨트롤을 자유롭게 드래그하세요. 슬라이더로 선택한 버튼 크기를 조절합니다.",
+                "可自由拖动任意按键。拖动滑块可调整所选按键大小。",
+                "可自由拖曳任意按鍵。拖曳滑桿可調整所選按鍵大小。")
+        put("Touch controls layout canvas", "Zone de disposition des commandes tactiles",
+                "Leinwand für Touch-Steuerung", "Area layout comandi touch", "Tela de layout de controles táteis",
+                "タッチ操作レイアウト編集エリア", "터치 컨트롤 배치 캔버스", "触屏按键布局画布", "觸控按鍵配置畫布")
+        put("Keys installed", "Clés installées", "Schlüssel installiert", "Chiavi installate", "Chaves instaladas",
+                "キーをインストールしました", "키가 설치되었습니다", "密钥已安装", "金鑰已安裝")
+        put("Undo", "Annuler", "Rückgängig", "Annulla", "Desfazer", "元に戻す", "실행 취소", "撤销", "復原")
+        put("Move bar", "Déplacer barre", "Leiste bewegen", "Sposta barra", "Mover barra",
+                "バー移動", "바 이동", "移动工具栏", "移動工具列")
+        put("Discard unsaved changes?", "Ignorer les modifications non enregistrées ?",
+                "Ungespeicherte Änderungen verwerfen?", "Scartare le modifiche non salvate?",
+                "Descartar alterações não salvas?", "未保存の変更を破棄しますか？",
+                "저장하지 않은 변경 사항을 버릴까요?", "放弃未保存的更改？", "放棄未儲存的變更？")
+        put("Your control layout changes have not been saved yet.",
+                "Vos modifications de disposition n'ont pas encore été enregistrées.",
+                "Deine Änderungen am Steuerungs-Layout wurden noch nicht gespeichert.",
+                "Le modifiche al layout dei comandi non sono ancora state salvate.",
+                "As alterações no layout dos controles ainda não foram salvas.",
+                "操作ボタンの配置変更はまだ保存されていません。",
+                "컨트롤 배치 변경 사항이 아직 저장되지 않았습니다.",
+                "你的按键布局更改尚未保存。",
+                "你的按鍵配置變更尚未儲存。")
+        put("Keep editing", "Continuer", "Weiter bearbeiten", "Continua", "Continuar",
+                "編集を続ける", "계속 편집", "继续编辑", "繼續編輯")
+        put("Discard", "Ignorer", "Verwerfen", "Scarta", "Descartar", "破棄", "버리기", "放弃", "放棄")
+        put("Resize %s", "Redimensionner %s", "%s skalieren", "Ridimensiona %s", "Redimensionar %s",
+                "%s のサイズ変更", "%s 크기 조절", "调整 %s 大小", "調整 %s 大小")
+        put("Saving…", "Enregistrement…", "Wird gespeichert…", "Salvataggio…", "Salvando…",
+                "保存中…", "저장 중…", "正在保存…", "正在儲存…")
     }
 }

@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 import android.content.ContentProvider
 import android.content.ContentValues

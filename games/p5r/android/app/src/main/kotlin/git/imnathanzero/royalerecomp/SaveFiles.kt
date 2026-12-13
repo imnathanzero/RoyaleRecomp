@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 import android.content.ContentResolver
 import android.net.Uri
@@ -22,7 +22,7 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Imports and exports Switch save folders (DATA01..DATAnn and SYSTEM) under
- * Internal storage/Persona 5 Royal/user/save, backing up existing saves first.
+ * Internal storage/RoyaleRecomp/user/save, backing up existing saves first.
  */
 object SaveFiles {
     private val MARK = Pattern.compile("(?:^|/)(DATA\\d\\d|SYSTEM)/")
@@ -183,7 +183,7 @@ object SaveFiles {
         if (!hasFiles(saveDir())) return null
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("cannot make $dir")
-        val out = File(dir, "P5R-saves-${stamp()}.zip")
+        val out = File(dir, "RoyaleRecomp-saves-${stamp()}.zip")
         ZipOutputStream(FileOutputStream(out)).use { zipTree(it, saveDir(), "save/") }
         return out
     }

@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 import android.app.NativeActivity
 import android.content.ClipData
@@ -128,7 +128,7 @@ import java.util.zip.ZipInputStream
 class Launcher : ComponentActivity() {
 
     companion object {
-        const val DATA = "Persona 5 Royal"
+        const val DATA = "RoyaleRecomp"
 
         private val KNOWN_BUILDS = arrayOf(
             "708BCACA873EA32B", // US
@@ -792,7 +792,7 @@ class Launcher : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Persona 5 Royal",
+                        text = "RoyaleRecomp",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -853,7 +853,7 @@ class Launcher : ComponentActivity() {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Persona 5 Royal",
+                        text = "RoyaleRecomp",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1477,8 +1477,8 @@ class Launcher : ComponentActivity() {
                     }
                     val launch = Intent(this, Launcher::class.java).setAction(Intent.ACTION_MAIN)
                     val info = ShortcutInfo.Builder(this, "picture_${System.currentTimeMillis()}")
-                        .setShortLabel("P5R")
-                        .setLongLabel("Persona 5 Royal")
+                        .setShortLabel("RoyaleRecomp")
+                        .setLongLabel("RoyaleRecomp")
                         .setIcon(Icon.createWithAdaptiveBitmap(icon))
                         .setIntent(launch)
                         .build()
@@ -1738,9 +1738,9 @@ class Launcher : ComponentActivity() {
             try {
                 val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (!dl.exists()) dl.mkdirs()
-                val out = File(dl, "p5r-log.txt")
+                val out = File(dl, "royalerecomp-log.txt")
                 val sb = StringBuilder()
-                sb.append("=== Persona 5 Royal Recomp Log Export ===\n")
+                sb.append("=== RoyaleRecomp Log Export ===\n")
                 sb.append("Device: ${Build.MANUFACTURER} ${Build.MODEL}\n")
                 sb.append("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
                 sb.append("Date: ${Date()}\n\n")
@@ -1775,13 +1775,13 @@ class Launcher : ComponentActivity() {
                     busyMessage = null
                     if (!isFinishing && !isDestroyed) {
                         notifySnack(
-                            "Logs exported to Download/p5r-log.txt"
+                            "Logs exported to Download/royalerecomp-log.txt"
                         )
                         val logUri = Uri.parse("content://$packageName.logprovider${out.absolutePath}")
                         val share = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_STREAM, logUri)
-                            putExtra(Intent.EXTRA_SUBJECT, "Persona 5 Royal Debug Log")
+                            putExtra(Intent.EXTRA_SUBJECT, "RoyaleRecomp Debug Log")
                             clipData = ClipData.newRawUri("Log", logUri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }

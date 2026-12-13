@@ -13,8 +13,8 @@ $ErrorActionPreference = "Continue"
 $root = Resolve-Path "$PSScriptRoot\..\..\.."
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $dev = if ($Serial) { @("-s", $Serial) } else { @() }
-$pkg = "io.github.p5rrecomp"
-$data = "/storage/emulated/0/Persona 5 Royal"
+$pkg = "git.imnathanzero.royalerecomp"
+$data = "/storage/emulated/0/RoyaleRecomp"
 $run = "$root\private\p5r\runs\$Name"
 New-Item -ItemType Directory -Force $run | Out-Null
 

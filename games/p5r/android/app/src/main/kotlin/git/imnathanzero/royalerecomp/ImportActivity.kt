@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 import android.net.Uri
 import android.os.Bundle

@@ -5,7 +5,7 @@
      all-files access. The native build (NX_NCE, build_android.cmd -Nce) holds no game code: it runs exefs/ as it is.
      The recompiled build (analysis/ and the game's code compiled in) is private to the owner of the game. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.p5rrecomp.testshoo"
+    package="git.imnathanzero.royalerecomp.testshoo"
     android:versionCode="15"
     android:versionName="0.5.6">
 
@@ -20,7 +20,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
-        android:label="Persona 5 Royal Test Shoo"
+        android:label="RoyaleRecomp Test Shoo"
         android:requestLegacyExternalStorage="true"
         android:hasCode="true"
         android:extractNativeLibs="true"
@@ -31,7 +31,7 @@
         android:theme="@style/Fullscreen">
         <!-- Home screen: data check, options (config.txt), then the game. -->
         <activity
-            android:name="io.github.p5rrecomp.Launcher"
+            android:name="git.imnathanzero.royalerecomp.Launcher"
             android:exported="true"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:screenOrientation="sensorLandscape">
@@ -44,7 +44,7 @@
              libspirvharness.so, the shader translator). Its own process, so the translator's runtime never shares
              the game's. -->
         <activity
-            android:name="io.github.p5rrecomp.ImportActivity"
+            android:name="git.imnathanzero.royalerecomp.ImportActivity"
             android:exported="false"
             android:process=":import"
             android:theme="@android:style/Theme.Material.NoActionBar"
@@ -52,7 +52,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <!-- Where the on-screen controls go (NX_TOUCH_LAYOUT), full screen like the game. -->
         <activity
-            android:name="io.github.p5rrecomp.ControlsEditor"
+            android:name="git.imnathanzero.royalerecomp.ControlsEditor"
             android:exported="false"
             android:theme="@style/Fullscreen"
             android:screenOrientation="sensorLandscape"
@@ -67,8 +67,8 @@
             <meta-data android:name="android.app.lib_name" android:value="p5r" />
         </activity>
             <provider
-            android:name="io.github.p5rrecomp.LogProvider"
-            android:authorities="io.github.p5rrecomp.testshoo.logprovider"
+            android:name="git.imnathanzero.royalerecomp.LogProvider"
+            android:authorities="git.imnathanzero.royalerecomp.testshoo.logprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

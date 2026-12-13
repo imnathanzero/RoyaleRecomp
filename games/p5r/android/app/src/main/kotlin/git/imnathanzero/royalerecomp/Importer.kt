@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 /**
  * JNI bridge to libp5rimport.so (games/p5r/import/p5r_import_jni.cpp),

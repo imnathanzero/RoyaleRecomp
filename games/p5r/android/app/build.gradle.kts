@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.p5rrecomp"
+    namespace = "git.imnathanzero.royalerecomp"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.p5rrecomp"
+        applicationId = "git.imnathanzero.royalerecomp"
         minSdk = 29
         targetSdk = 35
         versionCode = 23

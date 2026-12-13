@@ -1,4 +1,4 @@
-package io.github.p5rrecomp
+package git.imnathanzero.royalerecomp
 
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable

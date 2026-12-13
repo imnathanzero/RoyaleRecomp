@@ -1,11 +1,11 @@
 # Keep JNI bridge class and native methods invoked by libp5rimport.so
--keep class io.github.p5rrecomp.Importer {
+-keep class git.imnathanzero.royalerecomp.Importer {
     public static native <methods>;
     native <methods>;
 }
 
 # Keep Android entry points declared in AndroidManifest.xml
--keep public class io.github.p5rrecomp.Launcher { *; }
--keep public class io.github.p5rrecomp.ImportActivity { *; }
--keep public class io.github.p5rrecomp.ControlsEditor { *; }
--keep public class io.github.p5rrecomp.LogProvider { *; }
+-keep public class git.imnathanzero.royalerecomp.Launcher { *; }
+-keep public class git.imnathanzero.royalerecomp.ImportActivity { *; }
+-keep public class git.imnathanzero.royalerecomp.ControlsEditor { *; }
+-keep public class git.imnathanzero.royalerecomp.LogProvider { *; }

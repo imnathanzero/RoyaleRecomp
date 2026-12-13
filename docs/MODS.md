@@ -1,6 +1,6 @@
 # Mods (RomFS overlay, LayeredFS style)
 
-Put mods in `Internal storage/Persona 5 Royal/mods/<ModName>/romfs/...`, with the same paths as inside the game's RomFS
+Put mods in `Internal storage/RoyaleRecomp/mods/<ModName>/romfs/...`, with the same paths as inside the game's RomFS
 (the same layout as Switch LayeredFS: `atmosphere/contents/<titleid>/romfs/...`).
 
 - A file there replaces the game's file with the same path; a new file is added.

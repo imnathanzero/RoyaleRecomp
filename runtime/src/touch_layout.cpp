@@ -59,14 +59,14 @@ const Named kP5R[] = {
     {"ZR", {0.945f, 0.24f, 0.052f, kZR, touch_label(kGlyphZ, kGlyphR)}},
     {"L", {0.055f, 0.08f, 0.052f, kL, touch_label(kGlyphL)}},
     {"ZL", {0.055f, 0.24f, 0.052f, kZL, touch_label(kGlyphZ, kGlyphL)}},
-    {"MINUS", {0.440f, 0.07f, 0.045f, kMinus, touch_label(kGlyphMinus)}},
-    {"PLUS", {0.560f, 0.07f, 0.045f, kPlus, touch_label(kGlyphPlus)}},
+    {"MINUS", {0.445f, 0.90f, 0.045f, kMinus, touch_label(kGlyphMinus)}},
+    {"PLUS", {0.555f, 0.90f, 0.045f, kPlus, touch_label(kGlyphPlus)}},
     {"UP", {0.135f, 0.31f, 0.048f, kUp, touch_label(kGlyphUp)}},
     {"DOWN", {0.135f, 0.49f, 0.048f, kDown, touch_label(kGlyphDown)}},
     {"LEFT", {0.085f, 0.40f, 0.048f, kLeft, touch_label(kGlyphLeft)}},
     {"RIGHT", {0.185f, 0.40f, 0.048f, kRight, touch_label(kGlyphRight)}},
-    {"L3", {0.055f, 0.58f, 0.046f, kStickL, touch_label(kGlyphL, kGlyph3)}},
-    {"R3", {0.740f, 0.82f, 0.046f, kStickR, touch_label(kGlyphR, kGlyph3)}},
+    {"L3", {0.340f, 0.90f, 0.046f, kStickL, touch_label(kGlyphL, kGlyph3)}},
+    {"R3", {0.660f, 0.90f, 0.046f, kStickR, touch_label(kGlyphR, kGlyph3)}},
 };
 
 struct Layout {

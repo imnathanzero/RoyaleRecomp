@@ -194,28 +194,92 @@ void BindNpadStyleSetUpdateEvent(CPU& c) {  // (const u32& id, SystemEventType*,
     log("hid: style set event bound for id %#x, signalled", id);
 }
 
+struct VibMotor {
+    float low = 0.0f;
+    float low_freq = 160.0f;
+    float high = 0.0f;
+    float high_freq = 320.0f;
+};
+std::mutex g_vib_lock;
+VibMotor g_vib[2];
+
+int vib_slot(uint64_t handle_ptr) {
+    const uint32_t h = handle_ptr ? ld<uint32_t>(handle_ptr) : 1;
+    return h == 2 ? 1 : 0;
+}
+
+void flush_vibration_locked() {
+    const float low = std::max(g_vib[0].low, g_vib[1].low);
+    const float high = std::max(g_vib[0].high, g_vib[1].high);
+    plat::set_vibration(low, high);
+}
+
 void GetVibrationDeviceHandles(CPU& c) {  // (VibrationDeviceHandle* out, int count, const NpadIdType&, NpadStyleSet)
     const int count = int(c.x[1]);
-    if (c.x[0] && count >= 1) {
-        st<uint32_t>(c.x[0], 1);
-        c.x[0] = 1;
-    } else {
+    const uint32_t id = c.x[2] ? ld<uint32_t>(c.x[2]) : 0;
+    if (id != 0 || !c.x[0] || count < 1) {
         c.x[0] = 0;
+        return;
+    }
+    // FullKey / JoyDual / Handheld expose two LRA motors (Left=1, Right=2). Games such as P5R
+    // request count=2 and dereference both entries unconditionally whenever count > 0.
+    st<uint32_t>(c.x[0], 1);
+    if (count >= 2) {
+        st<uint32_t>(c.x[0] + 4, 2);
+        c.x[0] = 2;
+    } else {
+        c.x[0] = 1;
     }
 }
 void GetVibrationDeviceInfo(CPU& c) {  // (VibrationDeviceInfo* out, const VibrationDeviceHandle&)
     if (c.x[0]) {
-        st<uint32_t>(c.x[0], 1);      // VibrationDeviceType_LinearResonantActuator
-        st<uint32_t>(c.x[0] + 4, 1);  // VibrationDevicePosition_Left
+        const uint32_t h = c.x[1] ? ld<uint32_t>(c.x[1]) : 1;
+        st<uint32_t>(c.x[0], 1);                   // VibrationDeviceType_LinearResonantActuator
+        st<uint32_t>(c.x[0] + 4, h == 2 ? 2 : 1);  // VibrationDevicePosition_Right / Left
     }
+    c.x[0] = 0;
+}
+void EnqueueVibrationValue(CPU& c) {  // (const VibrationDeviceHandle&, const VibrationValue& value) -> Result
+    if (c.x[1]) {
+        std::lock_guard lk(g_vib_lock);
+        VibMotor& m = g_vib[vib_slot(c.x[0])];
+        m.low = ld<float>(c.x[1]);
+        m.low_freq = ld<float>(c.x[1] + 4);
+        m.high = ld<float>(c.x[1] + 8);
+        m.high_freq = ld<float>(c.x[1] + 12);
+    }
+    c.x[0] = 0;
+}
+void FlushEnqueuedVibrationValues(CPU& c) {  // () -> Result
+    std::lock_guard lk(g_vib_lock);
+    flush_vibration_locked();
     c.x[0] = 0;
 }
 void SendVibrationValue(CPU& c) {  // (const VibrationDeviceHandle&, const VibrationValue& value)
     if (c.x[1]) {
-        const float low_amp = ld<float>(c.x[1]);
-        const float high_amp = ld<float>(c.x[1] + 8);
-        plat::set_vibration(low_amp, high_amp);
+        std::lock_guard lk(g_vib_lock);
+        VibMotor& m = g_vib[vib_slot(c.x[0])];
+        m.low = ld<float>(c.x[1]);
+        m.low_freq = ld<float>(c.x[1] + 4);
+        m.high = ld<float>(c.x[1] + 8);
+        m.high_freq = ld<float>(c.x[1] + 12);
+        flush_vibration_locked();
     }
+    c.x[0] = 0;
+}
+void GetActualVibrationValue(CPU& c) {  // (VibrationValue* out, const VibrationDeviceHandle&)
+    if (c.x[0]) {
+        std::lock_guard lk(g_vib_lock);
+        const VibMotor& m = g_vib[vib_slot(c.x[1])];
+        st<float>(c.x[0], m.low);
+        st<float>(c.x[0] + 4, m.low_freq);
+        st<float>(c.x[0] + 8, m.high);
+        st<float>(c.x[0] + 12, m.high_freq);
+    }
+    c.x[0] = 0;
+}
+void IsVibrationDeviceMounted(CPU& c) {  // (bool* out, const VibrationDeviceHandle&) -> Result
+    if (c.x[0]) st<uint8_t>(c.x[0], 1);
     c.x[0] = 0;
 }
 void ShowControllerSupport(CPU& c) {                     // (ControllerSupportResultInfo*, const Arg&)
@@ -336,6 +400,10 @@ NX_HLE("_ZN2nn3hid20StopLrAssignmentModeEv", noop);
 NX_HLE("_ZN2nn3hid20GetNpadJoyAssignmentERKj", zero);  // dual
 NX_HLE("_ZN2nn3hid20IsVibrationPermittedEv", one);
 NX_HLE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", SendVibrationValue);
+NX_HLE("_ZN2nn3hid6detail21EnqueueVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", EnqueueVibrationValue);
+NX_HLE("_ZN2nn3hid6detail28FlushEnqueuedVibrationValuesEv", FlushEnqueuedVibrationValues);
+NX_HLE("_ZN2nn3hid23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE", GetActualVibrationValue);
+NX_HLE("_ZN2nn3hid6detail24IsVibrationDeviceMountedEPbRKNS0_21VibrationDeviceHandleE", IsVibrationDeviceMounted);
 NX_HLE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", GetSixAxisSensorHandles);
 NX_HLE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", noop);
 NX_HLE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", GetSixAxisSensorStates);

@@ -25,12 +25,14 @@
 #include <atomic>
 #include <cerrno>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define VK_NO_PROTOTYPES
@@ -316,27 +318,10 @@ bool headless() {  // NX_HEADLESS (platform.h)
     return on;
 }
 
-void set_vibration(float low_amp, float high_amp) {
-    const int32_t dev_id = g_gamepad_device_id.load(std::memory_order_relaxed);
-    if (dev_id < 0) return;
-    android_app* app = android_app_ptr();
-    if (!app || !app->activity || !app->activity->vm) return;
+namespace {
 
-    const float amp = std::clamp(std::max(low_amp, high_amp), 0.0f, 1.0f);
-    const int level = amp < 0.03f ? 0 : std::clamp(int(amp * 255.0f + 0.5f), 1, 255);
-
-    static std::mutex vib_lock;
-    static int last_level = 0;
-    static uint64_t last_ns = 0;
-    const uint64_t now = monotonic_ns();
-    {
-        std::lock_guard lk(vib_lock);
-        if (level == 0 && last_level == 0) return;
-        if (level != 0 && std::abs(level - last_level) < 12 && now < last_ns + 45'000'000ull) return;
-        last_level = level;
-        last_ns = now;
-    }
-
+void apply_android_vibration(android_app* app, int32_t dev_id, int level) {
+    if (!app || !app->activity || !app->activity->vm || dev_id < 0) return;
     JavaVM* vm = app->activity->vm;
     JNIEnv* env = nullptr;
     bool attached = false;
@@ -404,6 +389,61 @@ void set_vibration(float low_amp, float high_amp) {
     }
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (attached) vm->DetachCurrentThread();
+}
+
+}  // namespace
+
+void set_vibration(float low_amp, float high_amp) {
+    const int32_t dev_id = g_gamepad_device_id.load(std::memory_order_relaxed);
+    if (dev_id < 0) return;
+    android_app* app = android_app_ptr();
+    if (!app || !app->activity || !app->activity->vm) return;
+
+    const float amp = std::clamp(std::max(low_amp, high_amp), 0.0f, 1.0f);
+    const int level = amp < 0.03f ? 0 : std::clamp(int(amp * 255.0f + 0.5f), 1, 255);
+
+    struct VibWorker {
+        std::mutex lock;
+        std::condition_variable cv;
+        bool started = false;
+        bool pending = false;
+        int32_t dev_id = -1;
+        int level = 0;
+        int last_level = 0;
+        uint64_t last_ns = 0;
+    };
+    static VibWorker w;
+
+    const uint64_t now = monotonic_ns();
+    {
+        std::lock_guard lk(w.lock);
+        if (level == 0 && w.last_level == 0) return;
+        if (level != 0 && std::abs(level - w.last_level) < 12 && now < w.last_ns + 45'000'000ull) return;
+        w.last_level = level;
+        w.last_ns = now;
+        w.dev_id = dev_id;
+        w.level = level;
+        w.pending = true;
+        if (!w.started) {
+            w.started = true;
+            // Dispatch JNI on a dedicated host pthread so guest fibers never call AttachCurrentThread on a guest stack.
+            std::thread([] {
+                for (;;) {
+                    int32_t d = -1;
+                    int lv = 0;
+                    {
+                        std::unique_lock lk(w.lock);
+                        w.cv.wait(lk, [] { return w.pending; });
+                        d = w.dev_id;
+                        lv = w.level;
+                        w.pending = false;
+                    }
+                    apply_android_vibration(android_app_ptr(), d, lv);
+                }
+            }).detach();
+        }
+    }
+    w.cv.notify_one();
 }
 
 void read_pad(PadState& p) {

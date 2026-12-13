@@ -24,6 +24,7 @@
 #include <nx/runtime.h>
 
 #include "game_image.h"
+#include "modloader.h"
 #include "platform.h"
 #include "users.h"
 
@@ -71,11 +72,13 @@ std::map<std::string, fs::path> g_mounts;
 struct File {
     FILE* f;
     std::string path;
-    const nxi::GameImage::Entry* entry = nullptr;  // a RomFS file of the game image (f is null)
-    const std::string* virt = nullptr;             // an in-memory virtual file (add_virtual_file; f is null)
+    const nxi::GameImage::Entry* entry = nullptr;             // a RomFS file of the game image (f is null)
+    const std::string* virt = nullptr;                        // an in-memory virtual file (add_virtual_file; f is null)
+    std::shared_ptr<modloader::VirtualCpk> vcpk = nullptr;    // virtual PATCH1.CPK overlaying Aemulus loose files
     File(FILE* file, std::string p) : f(file), path(std::move(p)) {}
     File(const nxi::GameImage::Entry* e, std::string p) : f(nullptr), path(std::move(p)), entry(e) {}
     File(const std::string* v, std::string p) : f(nullptr), path(std::move(p)), virt(v) {}
+    File(std::shared_ptr<modloader::VirtualCpk> c, std::string p) : f(nullptr), path(std::move(p)), vcpk(std::move(c)) {}
     File(const File&) = delete;  // owns the FILE: one instance only
     File& operator=(const File&) = delete;
     ~File() {
@@ -171,7 +174,28 @@ bool image_rel(const std::string& guest, std::string& rel) {
 // Mods apply in alphabetical order; the last one wins. Paths are case sensitive on Android: copy the game's case.
 // Callers hold g_fs.
 std::vector<fs::path> g_mod_roots;  // low priority first
+std::shared_ptr<modloader::VirtualCpk> g_virtual_patch1;
 const nxi::GameImage::Entry kModDir{0, 0, true};
+
+bool is_patch1_rel(const std::string& rel) {
+    if (rel.size() != 14) return false;
+    const char* want = "cpk/patch1.cpk";
+    for (size_t i = 0; i < 14; i++) {
+        char c = rel[i] == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(rel[i])));
+        if (c != want[i]) return false;
+    }
+    return true;
+}
+
+bool guest_is_rom_patch1(const std::string& guest) {
+    auto colon = guest.find(':');
+    if (colon == std::string::npos) return false;
+    std::string m = guest.substr(0, colon);
+    if (m != "rom" && !g_image_mounts.count(m)) return false;
+    std::string rest = guest.substr(colon + 1);
+    while (!rest.empty() && (rest[0] == '/' || rest[0] == '\\')) rest.erase(0, 1);
+    return is_patch1_rel(rest);
+}
 
 fs::path find_case_insensitive(const fs::path& base, const std::string& rel) {
     fs::path current = base;
@@ -217,6 +241,7 @@ fs::path find_case_insensitive(const fs::path& base, const std::string& rel) {
 
 void scan_mods() {
     g_mod_roots.clear();
+    g_virtual_patch1.reset();
     std::error_code ec;
     fs::path root = data_root() / "mods";
     std::vector<fs::path> found;
@@ -234,29 +259,69 @@ void scan_mods() {
                 found.push_back(e.path() / "romfs");
         }
     }
+    std::sort(found.begin(), found.end());
 
-    // Check mods/<ModName>...
-    if (fs::is_directory(root, ec)) {
-        for (auto& e : fs::directory_iterator(root, ec)) {
-            if (!e.is_directory(ec)) continue;
-            auto u8 = e.path().filename().u8string();
-            std::string name(u8.begin(), u8.end());
-            if (name.empty() || name[0] == '.' || name[0] == '_') continue;
-            if (name == "romfs" || name == "exefs") continue;
-            if (fs::is_directory(e.path() / "romfs", ec)) {
-                found.push_back(e.path() / "romfs");
-            } else if (fs::is_directory(e.path() / "CPK", ec) || fs::is_directory(e.path() / "cpk", ec) ||
-                       fs::is_directory(e.path() / "sound", ec) || fs::is_directory(e.path() / "movie", ec) ||
-                       fs::is_directory(e.path() / "field", ec) || fs::is_directory(e.path() / "app_config", ec)) {
-                found.push_back(e.path());
+    // Unified Modloader scan: respects mods/mods.txt enable/disable toggles & priority order (#1 highest priority)
+    auto packages = modloader::scan_all_mods(data_root());
+    std::vector<modloader::LooseFile> loose_low_to_high;
+    // Iterate from lowest priority to highest priority so higher-priority mods sit at the back of g_mod_roots & loose list
+    for (auto it = packages.rbegin(); it != packages.rend(); ++it) {
+        if (!it->enabled) {
+            log("fs: mod disabled: %s", it->id.c_str());
+            continue;
+        }
+        for (const auto& rr : it->romfs_roots) found.push_back(rr);
+        loose_low_to_high.insert(loose_low_to_high.end(), it->loose_cpk_files.begin(), it->loose_cpk_files.end());
+        log("fs: mod active: %s (%zu loose CPK files, %zu RomFS roots, %zu ExeFS patches)",
+            it->id.c_str(), it->loose_cpk_files.size(), it->romfs_roots.size(), it->exefs_patches.size());
+    }
+
+    g_mod_roots = std::move(found);
+
+    // Synthesize virtual PATCH1.CPK if any enabled mod provides Aemulus/Reloaded-II loose CPK files
+    size_t active_cpk_overrides = 0;
+    if (!loose_low_to_high.empty()) {
+        modloader::BaseCpkSource base_src;
+        modloader::BaseCpkSource* base_ptr = nullptr;
+        fs::path packed_patch1 = mod_file("CPK/PATCH1.CPK");
+        if (packed_patch1.empty()) {
+            fs::path ext_patch1 = data_root() / "extract" / "romfs" / "CPK" / "PATCH1.CPK";
+            if (fs::is_regular_file(ext_patch1, ec)) packed_patch1 = ext_patch1;
+        }
+        if (!packed_patch1.empty() && fs::is_regular_file(packed_patch1, ec)) {
+            uint64_t fsz = uint64_t(fs::file_size(packed_patch1, ec));
+            std::string host_p = utf8(packed_patch1);
+            base_src.size = fsz;
+            base_src.read = [host_p](uint64_t off, void* dst, uint64_t len) -> uint64_t {
+                FILE* f = plat::fopen_utf8(host_p, "rb");
+                if (!f) return 0;
+                uint64_t n = plat::read_at(f, int64_t(off), dst, len);
+                std::fclose(f);
+                return n;
+            };
+            base_ptr = &base_src;
+        } else if (game_image()) {
+            if (const nxi::GameImage::Entry* pe = game_image()->find("CPK/PATCH1.CPK"); pe && !pe->dir) {
+                base_src.size = pe->size;
+                base_src.read = [pe](uint64_t off, void* dst, uint64_t len) -> uint64_t {
+                    return game_image()->read(*pe, off, dst, len);
+                };
+                base_ptr = &base_src;
             }
+        }
+        std::string verr;
+        g_virtual_patch1 = modloader::VirtualCpk::build(base_ptr, loose_low_to_high, verr);
+        if (g_virtual_patch1) {
+            active_cpk_overrides = g_virtual_patch1->loose_override_count();
+            log("fs: Aemulus virtual PATCH1.CPK mounted: %zu total entries (%zu loose overrides, %.2f MiB)",
+                g_virtual_patch1->entry_count(), active_cpk_overrides,
+                double(g_virtual_patch1->size()) / (1024.0 * 1024.0));
+        } else {
+            log("fs: Aemulus virtual PATCH1.CPK build failed: %s", verr.c_str());
         }
     }
 
-    std::sort(found.begin(), found.end());
-    found.erase(std::unique(found.begin(), found.end()), found.end());
-    g_mod_roots = std::move(found);
-    for (auto& r : g_mod_roots) log("fs: mod active: %s", r.string().c_str());
+    modloader::write_loaded_state(data_root(), packages, active_cpk_overrides);
 }
 
 bool safe_rel(const std::string& rel) {  // no ".." part: a mod path never leaves its folder
@@ -400,6 +465,11 @@ void CreateDirectory(CPU& c) {
 void GetEntryType(CPU& c) {  // (DirectoryEntryType* out, path)
     std::lock_guard lk(g_fs);
     std::string guest = cstr(c.x[1]);
+    if (g_virtual_patch1 && guest_is_rom_patch1(guest)) {
+        st<uint32_t>(c.x[0], 1);
+        c.x[0] = kOk;
+        return;
+    }
     fs::path p = resolve(guest);
     if (find_virtual(p) || find_virtual_str(guest)) {
         st<uint32_t>(c.x[0], 1);
@@ -430,6 +500,16 @@ void GetEntryType(CPU& c) {  // (DirectoryEntryType* out, path)
 void OpenFile(CPU& c) {  // (FileHandle* out, path, int mode: 1 read, 2 write, 4 append)
     std::lock_guard lk(g_fs);
     std::string guest = cstr(c.x[1]);
+    if (g_virtual_patch1 && guest_is_rom_patch1(guest)) {
+        uint64_t h = g_next++;
+        g_files[h] = std::make_shared<File>(g_virtual_patch1, guest);
+        st<uint64_t>(c.x[0], h);
+        note_open("OpenFile", guest, "ok (virtual Aemulus PATCH1.CPK)");
+        log("fs: OpenFile(%s) -> virtual Aemulus PATCH1.CPK (%zu entries)",
+            guest.c_str(), g_virtual_patch1->entry_count());
+        c.x[0] = kOk;
+        return;
+    }
     fs::path p = resolve(guest);
     int mode = int(c.x[2]);
     const std::string* v = find_virtual(p);
@@ -514,6 +594,11 @@ void GetFileSize(CPU& c) {  // (s64* out, FileHandle)
         c.x[0] = kTargetNotFound;
         return;
     }
+    if (file->vcpk) {
+        st<int64_t>(c.x[0], int64_t(file->vcpk->size()));
+        c.x[0] = kOk;
+        return;
+    }
     if (file->virt) {
         st<int64_t>(c.x[0], int64_t(file->virt->size()));
         c.x[0] = kOk;
@@ -535,6 +620,10 @@ void GetFileSize(CPU& c) {  // (s64* out, FileHandle)
 }
 
 uint64_t read_at(const File& file, int64_t off, uint64_t buf, uint64_t size) {
+    if (file.vcpk) {
+        if (off < 0) return 0;
+        return file.vcpk->read(uint64_t(off), reinterpret_cast<void*>(buf), size);
+    }
     if (file.virt) {
         if (off < 0 || uint64_t(off) >= file.virt->size()) return 0;
         uint64_t avail = file.virt->size() - uint64_t(off);

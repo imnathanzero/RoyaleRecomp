@@ -52,6 +52,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(media_image_test tests/media_image_test.cpp)
     target_include_directories(media_image_test PRIVATE runtime/src)
     add_test(NAME media_image COMMAND media_image_test)
+    add_executable(modloader_test tests/modloader_test.cpp runtime/src/modloader.cpp)
+    target_include_directories(modloader_test PRIVATE runtime/src)
+    add_test(NAME modloader COMMAND modloader_test)
     add_executable(shader_cache_test tests/shader_cache_test.cpp runtime/src/nvn/nvn_shaders.cpp
                    runtime/src/nvn/nvn_spirv_reflect.cpp)
     target_compile_definitions(shader_cache_test PRIVATE NX_SHADERS_STANDALONE)
@@ -119,6 +122,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/svc_misc.cpp
     runtime/src/svc_time.cpp
     runtime/src/svc_process.cpp
+    runtime/src/modloader.cpp
     runtime/src/hle_fs.cpp
     runtime/src/svc_account.cpp
     runtime/src/users.cpp

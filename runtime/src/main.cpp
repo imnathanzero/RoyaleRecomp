@@ -22,6 +22,7 @@ namespace fs = std::filesystem;
 
 #if NX_NCE
 #include "game_image.h"
+#include "modloader.h"
 #include "nce/nce.h"
 #include "nce/nso.h"
 #else
@@ -319,38 +320,43 @@ bool apply_pchtxt_file(const fs::path& path, const std::string& module_hex, std:
 void apply_exefs_patches(std::vector<std::unique_ptr<nce::NsoModule>>& modules) {
     std::error_code ec;
     const fs::path root = fs::u8path(plat::data_root());
-    std::vector<fs::path> patch_dirs;
-    auto add_dir = [&](const fs::path& d) {
-        if (fs::is_directory(d, ec)) patch_dirs.push_back(d);
+    std::vector<fs::path> patch_files;
+    auto collect_dir = [&](const fs::path& d) {
+        if (!fs::is_directory(d, ec)) return;
+        std::vector<fs::path> local;
+        for (auto& e : fs::directory_iterator(d, ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            std::string ext = e.path().extension().string();
+            for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            if (ext == ".ips" || ext == ".pchtxt") local.push_back(e.path());
+        }
+        std::sort(local.begin(), local.end());
+        patch_files.insert(patch_files.end(), local.begin(), local.end());
     };
-    auto scan_subdirs = [&](const fs::path& base, const char* child) {
+    auto scan_unmanaged_subdirs = [&](const fs::path& base) {
         if (!fs::is_directory(base, ec)) return;
+        std::vector<fs::path> dirs;
         for (auto& e : fs::directory_iterator(base, ec)) {
             if (!e.is_directory(ec)) continue;
             auto u8 = e.path().filename().u8string();
             std::string name(u8.begin(), u8.end());
             if (name.empty() || name[0] == '.' || name[0] == '_') continue;
-            add_dir(child ? (e.path() / child) : e.path());
+            dirs.push_back(e.path());
         }
+        std::sort(dirs.begin(), dirs.end());
+        for (const auto& d : dirs) collect_dir(d);
     };
-    add_dir(root / "mods" / "exefs");
-    scan_subdirs(root / "atmosphere" / "exefs_patches", nullptr);
-    scan_subdirs(root / "mods" / "exefs_patches", nullptr);
-    scan_subdirs(root / "mods", "exefs");
-    scan_subdirs(root / "mods", "exefs_patches");
-    std::sort(patch_dirs.begin(), patch_dirs.end());
-    patch_dirs.erase(std::unique(patch_dirs.begin(), patch_dirs.end()), patch_dirs.end());
 
-    std::vector<fs::path> patch_files;
-    for (const auto& d : patch_dirs) {
-        for (auto& e : fs::directory_iterator(d, ec)) {
-            if (!e.is_regular_file(ec)) continue;
-            std::string ext = e.path().extension().string();
-            for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-            if (ext == ".ips" || ext == ".pchtxt") patch_files.push_back(e.path());
-        }
+    // Base unmanaged ExeFS patch folders first, then Modloader-managed packages from lowest to highest priority
+    collect_dir(root / "mods" / "exefs");
+    scan_unmanaged_subdirs(root / "atmosphere" / "exefs_patches");
+    scan_unmanaged_subdirs(root / "mods" / "exefs_patches");
+
+    auto packages = modloader::scan_all_mods(root);
+    for (auto it = packages.rbegin(); it != packages.rend(); ++it) {
+        if (!it->enabled) continue;
+        patch_files.insert(patch_files.end(), it->exefs_patches.begin(), it->exefs_patches.end());
     }
-    std::sort(patch_files.begin(), patch_files.end());
     if (patch_files.empty()) return;
 
     for (auto& m : modules) {

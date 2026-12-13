@@ -94,15 +94,28 @@ std::string virtual_key(const fs::path& p) {
     return s;
 }
 
-// The virtual file whose key the resolved path ends with, or nullptr.
-const std::string* find_virtual(const fs::path& resolved) {
-    if (g_virtual.empty() || resolved.empty()) return nullptr;
-    std::string k = virtual_key(resolved);
-    for (auto& [key, data] : g_virtual)
-        if (k.size() >= key.size() + 1 && k.compare(k.size() - key.size(), key.size(), key) == 0 &&
-            k[k.size() - key.size() - 1] == '/')
-            return &data;
+std::string utf8(const fs::path& p) {
+    auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+// The virtual file whose key matches the path or whose key the path ends with, or nullptr.
+const std::string* find_virtual_str(const std::string& path_str) {
+    if (g_virtual.empty() || path_str.empty()) return nullptr;
+    std::string k = virtual_key(fs::u8path(path_str));
+    for (const auto& [key, data] : g_virtual) {
+        if (k == key) return &data;
+        if (k.size() > key.size() && k.compare(k.size() - key.size(), key.size(), key) == 0) {
+            char prev = k[k.size() - key.size() - 1];
+            if (prev == '/' || prev == '\\' || prev == ':') return &data;
+        }
+    }
     return nullptr;
+}
+
+const std::string* find_virtual(const fs::path& resolved) {
+    if (resolved.empty()) return nullptr;
+    return find_virtual_str(utf8(resolved));
 }
 struct Dir {
     std::vector<fs::directory_entry> entries;
@@ -115,11 +128,6 @@ std::map<uint64_t, Dir> g_dirs;
 uint64_t g_next = 1;
 
 fs::path data_root() { return fs::u8path(plat::data_root()); }
-
-std::string utf8(const fs::path& p) {
-    auto s = p.u8string();
-    return std::string(s.begin(), s.end());
-}
 
 std::string cstr(uint64_t p) { return p ? std::string(reinterpret_cast<const char*>(p)) : std::string(); }
 
@@ -391,14 +399,15 @@ void CreateDirectory(CPU& c) {
 
 void GetEntryType(CPU& c) {  // (DirectoryEntryType* out, path)
     std::lock_guard lk(g_fs);
-    fs::path p = resolve(cstr(c.x[1]));
-    if (find_virtual(p)) {
+    std::string guest = cstr(c.x[1]);
+    fs::path p = resolve(guest);
+    if (find_virtual(p) || find_virtual_str(guest)) {
         st<uint32_t>(c.x[0], 1);
         c.x[0] = kOk;
         return;
     }
-    if (std::string rel; image_rel(cstr(c.x[1]), rel)) {
-        if (!mod_file(rel).empty()) {
+    if (std::string rel; image_rel(guest, rel)) {
+        if (find_virtual_str(rel) || !mod_file(rel).empty()) {
             st<uint32_t>(c.x[0], 1);
             c.x[0] = kOk;
             return;
@@ -423,7 +432,14 @@ void OpenFile(CPU& c) {  // (FileHandle* out, path, int mode: 1 read, 2 write, 4
     std::string guest = cstr(c.x[1]);
     fs::path p = resolve(guest);
     int mode = int(c.x[2]);
-    if (const std::string* v = find_virtual(p)) {  // served directly from memory (no std::tmpfile on Android)
+    const std::string* v = find_virtual(p);
+    if (!v) v = find_virtual_str(guest);
+    if (!v) {
+        if (std::string rel; image_rel(guest, rel)) {
+            v = find_virtual_str(rel);
+        }
+    }
+    if (v) {  // served directly from memory (no std::tmpfile on Android)
         uint64_t h = g_next++;
         g_files[h] = std::make_shared<File>(v, guest);
         st<uint64_t>(c.x[0], h);

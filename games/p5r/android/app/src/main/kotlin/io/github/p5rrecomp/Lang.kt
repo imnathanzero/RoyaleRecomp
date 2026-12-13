@@ -284,6 +284,9 @@ object Lang {
                 "Pós-processamento (bloom)", "ポストプロセス（ブルーム）", "후처리 (블룸)", "后处理（泛光）", "後製處理（泛光）")
         put("Skip intro", "Passer l'intro", "Intro überspringen", "Salta intro", "Pular introdução",
                 "イントロをスキップ", "인트로 건너뛰기", "跳过开场动画", "略過開場動畫")
+        put("Super resolution (FSR 1.0)", "Super-résolution (FSR 1.0)", "Superauflösung (FSR 1.0)",
+                "Super risoluzione (FSR 1.0)", "Super resolução (FSR 1.0)", "超解像（FSR 1.0）",
+                "초해상도 (FSR 1.0)", "超分辨率（FSR 1.0）", "超解析度（FSR 1.0）")
         put("Skip startup logos and opening movie to the title screen",
                 "Passer les logos et la vidéo d'ouverture jusqu'à l'écran titre",
                 "Startlogos und Eröffnungsvideo bis zum Titelbildschirm überspringen",

@@ -104,22 +104,24 @@ int32_t hud_quarters() {
     return q;
 }
 
-// NX_SHADOW_SCALE=0.5 (launcher "Shadows: Low"): halve square D32 depth-only shadow maps (P5R: 2048->1024, 1024->512)
-// for ~4x lower shadow fill cost while preserving soft shadows.
-bool shadow_half_texture(const Texture& t) {
+bool low_3d_on() {
     static const bool on = [] {
-        const char* e = std::getenv("NX_SHADOW_SCALE");
-        return e && (std::strcmp(e, "0.5") == 0 || std::strcmp(e, "low") == 0);
+        const char* e = std::getenv("NX_LOW_3D");
+        return e && e[0] == '1';
     }();
-    if (!on || t.target != 1 || t.width != t.height || t.width < 512 || t.stride || t.levels > 1 || t.samples > 1)
-        return false;
-    if (format_aspect(t.format) != 1) return false;  // depth-only (D32), no stencil
-    static std::map<uint32_t, bool> seen;
-    if (!seen[t.width]) {
-        seen[t.width] = true;
-        log("nvn: shadow scale 0.5x: %ux%u D32 shadow map made at %ux%u", t.width, t.height, t.width / 2, t.height / 2);
+    return on;
+}
+
+bool low_3d_texture(const Texture& t) {
+    if (!low_3d_on() || t.stride) return false;
+    // P5R 3D scene render targets (960x540) and post-process chain targets (480x270, 240x135) in handheld mode
+    if (t.target == 1 && t.levels <= 1 && t.samples <= 1) {
+        if ((t.width == 960 && t.height == 540) ||
+            (t.width == 480 && t.height == 270) ||
+            (t.width == 240 && t.height == 135))
+            return true;
     }
-    return true;
+    return false;
 }
 
 GpuImage* image_of(uint64_t guest) {
@@ -171,10 +173,26 @@ GpuImage* image_of(uint64_t guest) {
     img->height = (t->target == 0 || t->target == 3) && !one_d ? 1u : std::max(1u, t->height);
     img->levels = std::max(1u, t->levels);
     if (hud_1080_texture(*t)) img->hud = true, img->width = uint32_t(hud_up(1280)), img->height = uint32_t(hud_up(720));
-    if (shadow_half_texture(*t)) {
-        img->shadow_half = true;
-        img->width = std::max(1u, img->width / 2);
-        img->height = std::max(1u, img->height / 2);
+    if (low_3d_texture(*t)) {
+        img->low_3d = true;
+        img->width = std::max(1u, (t->width * 3) / 4);   // 960->720, 480->360, 240->180
+        img->height = std::max(1u, (t->height * 3) / 4); // 540->405, 270->202, 135->101
+    }
+    static const bool low_shadows = [] {
+        if (const char* s = std::getenv("NX_SHADOW_SCALE"); s && *s)
+            return std::strcmp(s, "0.5") == 0 || std::strcmp(s, "low") == 0;
+        if (const char* e = std::getenv("NX_MALI_LOW_SHADOWS")) return e[0] != '0';
+#if defined(__ANDROID__)
+        return is_mali();
+#else
+        return false;
+#endif
+    }();
+    if (low_shadows && aspect == 1 && t->width == t->height && t->width >= 512 && !t->stride && t->levels <= 1 &&
+        t->samples <= 1 && (t->target == 1 || t->target == 4)) {
+        img->shadow = true;
+        img->width = std::max(1u, t->width / 2);
+        img->height = std::max(1u, t->height / 2);
     }
     uint32_t depth = std::max(1u, t->target == 3 && !one_d && t->depth <= 1 ? t->height : t->depth);  // GL-style layers
     bool is3d = t->target == 2, cube = t->target == 8 || t->target == 9;
@@ -207,7 +225,16 @@ GpuImage* image_of(uint64_t guest) {
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     // 3D textures are rendered one slice at a time (a colour-grading LUT): 2D views of a slice need this flag
     // (Metal otherwise refuses a 2D view of a 3D texture).
-    ci.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : is3d ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0;
+    // A square 2D array of 6n layers is often a cube the shader samples as samplerCube (reflection probes): made
+    // cube-compatible so that view is not replaced by the dummy (black reflections). Not on Metal, which aborts on it.
+#if defined(__ANDROID__)
+    if (!cube && !is3d && array && img->view_type == VK_IMAGE_VIEW_TYPE_2D_ARRAY && img->width == img->height &&
+        img->layers >= 6 && img->layers % 6 == 0 && !std::getenv("NX_NO_CUBE_COMPAT"))
+        img->cube_compat = true;
+#endif
+    ci.flags = cube || img->cube_compat ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT
+               : is3d                   ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT
+                                        : 0;
     // Colour images may be viewed in another format of the same size (an sRGB view of RGBA8, docs/nvn/DEBUG.md #29).
     // With ubwc_flags (Android): only where a view can differ, and with the list of those formats, as Adreno keeps
     // its framebuffer compression (UBWC) on an image whose views are listed; MUTABLE_FORMAT alone turns it off

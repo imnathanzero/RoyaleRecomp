@@ -213,6 +213,11 @@ class Launcher : ComponentActivity() {
             0, isSwitch = true, switchOnValue = "1"
         ),
         OptionDef(
+            "NX_FSR", "Superresolución (FSR 1.0)", "Super resolution (FSR 1.0)",
+            listOf("0", "1"), listOf("Desactivada", "Activada"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1"
+        ),
+        OptionDef(
             "NX_HUD_1080", "Interfaz", "Interface",
             listOf("0", "1"),
             listOf("720p (más rápida)", "1080p (textos nítidos)"),
@@ -1070,7 +1075,7 @@ class Launcher : ComponentActivity() {
                                 selectedIndex = themeMode.ordinal,
                                 enabled = true,
                                 index = 0,
-                                count = 4,
+                                count = 5,
                                 onSelect = { idx ->
                                     val chosen = AppThemeMode.entries[idx]
                                     themeMode = chosen
@@ -1078,7 +1083,7 @@ class Launcher : ComponentActivity() {
                                 }
                             )
                         }
-                        val g1 = listOf("RESOLUTION", "NX_HUD_1080", "NX_STRETCH")
+                        val g1 = listOf("RESOLUTION", "NX_HUD_1080", "NX_STRETCH", "NX_FSR")
                         g1.forEachIndexed { idx, key ->
                             item(key = key) { OptionCardItem(key, idx + 1, g1.size + 1, enabled = storageGranted) }
                         }

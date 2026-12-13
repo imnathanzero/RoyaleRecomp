@@ -33,10 +33,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -653,7 +653,7 @@ class ControlsEditor : ComponentActivity() {
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Undo,
+                                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )

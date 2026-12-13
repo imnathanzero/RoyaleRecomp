@@ -104,6 +104,24 @@ int32_t hud_quarters() {
     return q;
 }
 
+// NX_SHADOW_SCALE=0.5 (launcher "Shadows: Low"): halve square D32 depth-only shadow maps (P5R: 2048->1024, 1024->512)
+// for ~4x lower shadow fill cost while preserving soft shadows.
+bool shadow_half_texture(const Texture& t) {
+    static const bool on = [] {
+        const char* e = std::getenv("NX_SHADOW_SCALE");
+        return e && (std::strcmp(e, "0.5") == 0 || std::strcmp(e, "low") == 0);
+    }();
+    if (!on || t.target != 1 || t.width != t.height || t.width < 512 || t.stride || t.levels > 1 || t.samples > 1)
+        return false;
+    if (format_aspect(t.format) != 1) return false;  // depth-only (D32), no stencil
+    static std::map<uint32_t, bool> seen;
+    if (!seen[t.width]) {
+        seen[t.width] = true;
+        log("nvn: shadow scale 0.5x: %ux%u D32 shadow map made at %ux%u", t.width, t.height, t.width / 2, t.height / 2);
+    }
+    return true;
+}
+
 GpuImage* image_of(uint64_t guest) {
     Texture* t = get<Texture>(guest);
     if (!t) return nullptr;
@@ -153,6 +171,11 @@ GpuImage* image_of(uint64_t guest) {
     img->height = (t->target == 0 || t->target == 3) && !one_d ? 1u : std::max(1u, t->height);
     img->levels = std::max(1u, t->levels);
     if (hud_1080_texture(*t)) img->hud = true, img->width = uint32_t(hud_up(1280)), img->height = uint32_t(hud_up(720));
+    if (shadow_half_texture(*t)) {
+        img->shadow_half = true;
+        img->width = std::max(1u, img->width / 2);
+        img->height = std::max(1u, img->height / 2);
+    }
     uint32_t depth = std::max(1u, t->target == 3 && !one_d && t->depth <= 1 ? t->height : t->depth);  // GL-style layers
     bool is3d = t->target == 2, cube = t->target == 8 || t->target == 9;
     bool array = t->target == 3 || t->target == 4 || t->target == 6 || t->target == 9;

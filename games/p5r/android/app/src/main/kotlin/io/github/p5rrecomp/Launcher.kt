@@ -235,8 +235,10 @@ class Launcher : ComponentActivity() {
         ),
         OptionDef(
             "NX_SHADOWS", "Sombras", "Shadows",
-            listOf("0", "1"), listOf("Desactivadas", "Activadas"), listOf("Off", "On"),
-            0, isSwitch = true, switchOnValue = "1"
+            listOf("0", "low", "1"),
+            listOf("Desactivadas", "Bajas", "Altas"),
+            listOf("Off", "Low", "High"),
+            0
         ),
         OptionDef(
             "NX_SHOW_FPS", "Contador de FPS", "FPS counter",
@@ -1312,6 +1314,9 @@ class Launcher : ComponentActivity() {
 
         for (o in optionDefs) {
             var v = config[o.key]
+            if (o.key == "NX_SHADOWS" && v == "1" && config["NX_SHADOW_SCALE"] == "0.5") {
+                v = "low"
+            }
             if (o.key == "RESOLUTION" && v == null) {
                 val hh = config["NX_HANDHELD"]
                 v = if (hh == "0") "1080p" else {
@@ -1630,10 +1635,21 @@ class Launcher : ComponentActivity() {
                 config["NX_RENDER_RES"] = "720p"; config["NX_RES"] = "720p"
             }
         }
-        listOf("RENDER_SCALE", "NX_ANISO_MAX", "NX_LOD_BIAS").forEach { config.remove(it) }
+        config.remove("NX_SHADOW_SCALE")
+        if (config["NX_SHADOWS"] == "low") {
+            config["NX_SHADOWS"] = "1"
+            config["NX_SHADOW_SCALE"] = "0.5"
+        }
+        listOf("RENDER_SCALE", "NX_ANISO_MAX", "NX_MAX_ANISO", "NX_LOD_BIAS").forEach { config.remove(it) }
         when (config["GRAPHICS"]) {
-            "low" -> config["NX_LOD_BIAS"] = "1"
-            "medium" -> config["NX_LOD_BIAS"] = "0.5"
+            "low" -> {
+                config["NX_LOD_BIAS"] = "1"
+                config["NX_MAX_ANISO"] = "1"
+            }
+            "medium" -> {
+                config["NX_LOD_BIAS"] = "0.5"
+                config["NX_MAX_ANISO"] = "4"
+            }
         }
         writeConfig(File(dataDir(), "config.txt"), config)
     }

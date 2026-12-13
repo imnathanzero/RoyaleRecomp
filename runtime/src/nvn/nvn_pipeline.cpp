@@ -1136,7 +1136,7 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
     if (dirty_hi <= dirty_lo) dirty_lo = 0, dirty_hi = UINT64_MAX;  // marked without a range: all of it
     static const bool reupload = std::getenv("NX_TEXELS_REUPLOAD") != nullptr;  // bisecting: the old way
     bool upload = !img->rendered && (!img->uploaded || (dirty && (!img->texels || reupload)));
-    if (img->hud) upload = false;  // NX_HUD_1080: larger than its guest memory; the GPU fills it
+    if (img->hud || img->shadow_half) upload = false;  // scaled render target; the GPU fills it
     // A render target (COMPRESSIBLE, flag 0x8) the GPU never wrote through this image: its guest memory never holds
     // GPU output here (another target over the same memory left only stale data), so it starts cleared, not uploaded
     // (G3 cause 2, docs/nvn/DEBUG.md #50). NX_RT_UPLOAD=1: uploaded as before; NX_ALIAS_MAGENTA=1: cleared magenta.

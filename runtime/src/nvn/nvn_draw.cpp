@@ -813,6 +813,17 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             sc = {{x0, y0}, {uint32_t(std::max<int64_t>(0, x1 - x0)), uint32_t(std::max<int64_t>(0, y1 - y0))}};
         }
     }
+    if (depth_only(tt) && tt.depth) {
+        if (const GpuImage* di = image_of(tt.depth); di && di->shadow_half) {
+            if (g_state.has_viewport) vp.x *= 0.5f, vp.y *= 0.5f, vp.width *= 0.5f, vp.height *= 0.5f;
+            if (g_state.has_scissor) {
+                const int32_t x0 = sc.offset.x / 2, y0 = sc.offset.y / 2;
+                const int64_t x1 = std::min<int64_t>((sc.offset.x + int64_t(sc.extent.width) + 1) / 2, g_pass_extent.width);
+                const int64_t y1 = std::min<int64_t>((sc.offset.y + int64_t(sc.extent.height) + 1) / 2, g_pass_extent.height);
+                sc = {{x0, y0}, {uint32_t(std::max<int64_t>(0, x1 - x0)), uint32_t(std::max<int64_t>(0, y1 - y0))}};
+            }
+        }
+    }
     // NX_EXP_3D (an experiment, the picture breaks): on the 3D draws (depth test, a 960-wide pass) "scissor" keeps
     // one pixel (what is left is the vertex and per-draw cost), "tri" draws one triangle (per-draw cost alone),
     // "small" draws into the top-left 3/4 x 3/4 (the GPU work of a 720x405 3D picture).

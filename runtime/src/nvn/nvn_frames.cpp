@@ -498,10 +498,10 @@ uint64_t frame_recording_serial() { return g_submitted + 1; }  // the serial the
 
 void frame_init(VkCommandPool pool, uint32_t family, VkBuffer ring, uint8_t* ring_ptr, uint64_t ring_size) {
     // NX_ASYNC_GPU=1 (or 2): two frames in flight; 3 or 4: that many. A frame is a submit and a present, a slot each.
-    // NX_PIPELINED likewise (at most that many submits in flight; default 6 when unset (~2 frames at 3 submits/frame) so GPU spikes don't stall CPU mid-frame).
+    // NX_PIPELINED likewise (at most that many submits in flight; default 2 when unset to avoid GPU queue stalls).
     const char* mode_env = pipelined() ? "NX_PIPELINED" : "NX_ASYNC_GPU";
     const char* raw_env = std::getenv(mode_env);
-    const int requested = (raw_env && raw_env[0]) ? env_int(mode_env) : (pipelined() ? 6 : 2);
+    const int requested = (raw_env && raw_env[0]) ? env_int(mode_env) : 2;
     uint32_t frames = uint32_t(std::clamp(requested, 2, 8));
     g_max_replays = frames;
     g_slot_count = std::min(kMaxSlots, pipelined() ? (frames * 2 + 2) : (frames * 2));

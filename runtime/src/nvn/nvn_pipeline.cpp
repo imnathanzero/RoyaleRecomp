@@ -458,7 +458,7 @@ Pool& pool() {
         auto* pl = new Pool;
         const char* e = std::getenv("NX_PIPE_THREADS");
         unsigned hw = std::thread::hardware_concurrency();
-        unsigned n = e ? unsigned(std::atoi(e)) : std::min(4u, hw > 2 ? std::max(2u, hw / 2) : 1u);
+        unsigned n = e ? unsigned(std::atoi(e)) : std::min(2u, hw > 2 ? std::max(1u, hw / 4) : 1u);
         pl->threads = std::min(n, 8u);
         for (unsigned i = 0; i < pl->threads; i++)
             std::thread([pl] {
@@ -585,9 +585,9 @@ PKey bytes_of(const PipelineKey& k) {
 }
 
 // NX_ASYNC_PIPELINES=0|1|2:
-//   0: synchronous compilation (no skipped draws; stutters on unseen shaders).
+//   0 (default): synchronous compilation (no skipped draws; prevents missing geometry/broken passes).
 //   1: all graphics draws compile asynchronously (can blink fullscreen/shadow passes on first frame).
-//   2 (Android default): smart safe async — shadows, early boot, fullscreen quads, bloom mips, cubemaps,
+//   2: smart safe async — shadows, early boot, fullscreen quads, bloom mips, cubemaps,
 //      and unrendered offscreen bakes stay synchronous; world/character/battle VFX compile on workers.
 int async_pipelines_mode() {
     static const int mode = [] {
@@ -596,11 +596,7 @@ int async_pipelines_mode() {
             if (e[0] == '1') return 1;
             if (e[0] == '2') return 2;
         }
-#if defined(__ANDROID__)
-        return 2;
-#else
         return 0;
-#endif
     }();
     return mode;
 }

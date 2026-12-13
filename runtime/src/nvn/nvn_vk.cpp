@@ -283,7 +283,13 @@ bool init() {
 
     // Dynamic state probing: Vulkan 1.3 promotes EDS1 + EDS2 to core; on 1.1/1.2 fall back to extensions.
     // EDS3 reduces blend/mask/polygonMode/depthClamp/alphaToCoverage pipeline variants further where supported.
-    const bool want_dyn = !(std::getenv("NX_DYNAMIC_STATE") && std::getenv("NX_DYNAMIC_STATE")[0] == '0');
+    // ARM Mali drivers (e.g. Mali-G57 driver 0x9801000) misrender depth/stencil/cull with EDS1/EDS2 dynamic state;
+    // disable by default on Mali unless NX_DYNAMIC_STATE=1 is explicitly set.
+    const char* dyn_env = std::getenv("NX_DYNAMIC_STATE");
+    const bool want_dyn = dyn_env ? (dyn_env[0] != '0') : !is_mali();
+    if (!dyn_env && is_mali()) {
+        log("nvn/vk: ARM Mali GPU detected: dynamic state (EDS1/EDS2) disabled for rendering stability");
+    }
     const bool want_eds3 = want_dyn && !is_powervr() && !(std::getenv("NX_EDS3") && std::getenv("NX_EDS3")[0] == '0');
     const bool has_eds1_ext = has_extension(dext, "VK_EXT_extended_dynamic_state");
     const bool has_eds2_ext = has_extension(dext, "VK_EXT_extended_dynamic_state2");

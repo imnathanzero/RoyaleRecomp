@@ -62,30 +62,20 @@ class UiAuditTests {
     }
 
     @Test
-    fun langTracksDynamicLocaleAndHasNoEmDashes() {
+    fun langIsEnglishOnlyAndFormatsCleanly() {
         val prev = Locale.getDefault()
         try {
             Locale.setDefault(Locale.US)
             assertEquals("en", Lang.device())
-            assertEquals("OK", Lang.t("Aceptar", "OK"))
+            assertEquals("Game ready: P5R", Lang.f("Game ready: %s", "P5R"))
 
             Locale.setDefault(Locale("es", "ES"))
-            assertEquals("es", Lang.device())
-            assertEquals("Aceptar", Lang.t("Aceptar", "OK"))
+            assertEquals("en", Lang.device())
 
             Locale.setDefault(Locale.JAPAN)
-            assertEquals("ja", Lang.device())
-            assertEquals("スティック", Lang.t("Palanca", "Stick"))
+            assertEquals("en", Lang.device())
         } finally {
             Locale.setDefault(prev)
-        }
-
-        for ((en, translations) in Lang.allEntries()) {
-            assertEquals("Column count mismatch for $en", Lang.columnCount(), translations.size)
-            assertFalse("Em dash found in $en", en.contains('\u2014'))
-            for (tr in translations) {
-                assertFalse("Em dash found in translation of $en", tr.contains('\u2014'))
-            }
         }
     }
 

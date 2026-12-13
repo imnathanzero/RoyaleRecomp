@@ -456,7 +456,7 @@ void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
 
 }  // namespace
 
-// NX_SHADOWS=0 (the launcher's "Sombras: desactivadas"): no draws into shadow maps, the square depth-only targets of
+// NX_SHADOWS=0 (the launcher's "Shadows: Off"): no draws into shadow maps, the square depth-only targets of
 // 512 or more (P5R: 2048 and 1024, D32). Their clears stay: the maps say "lit" everywhere.
 bool shadow_draw_skipped(const Targets& t) {
     static const bool s_shadows_off = [] {

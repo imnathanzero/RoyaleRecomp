@@ -84,25 +84,13 @@ class ImportActivity : ComponentActivity() {
             }
             progressFraction = value / 1000f
             when (phase) {
-                2 -> statusText = Lang.f(
-                    "Extrayendo los shaders del juego (%d de %d)…",
-                    "Extracting the game's shaders (%d of %d)…",
-                    done,
-                    total
-                )
-                3 -> statusText = Lang.f(
-                    "Traduciendo los shaders (%d de %d)…",
-                    "Translating the shaders (%d of %d)…",
-                    done,
-                    total
-                )
-                4 -> statusText = t("Terminando…", "Finishing…")
+                2 -> statusText = Lang.f("Extracting the game's shaders (%d of %d)…", done, total)
+                3 -> statusText = Lang.f("Translating the shaders (%d of %d)…", done, total)
+                4 -> statusText = "Finishing…"
             }
             ui.postDelayed(this, 500)
         }
     }
-
-    private fun t(es: String, en: String): String = Lang.t(es, en)
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,7 +98,7 @@ class ImportActivity : ComponentActivity() {
         enableEdgeToEdge()
         themeMode = AppThemeMode.load(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        statusText = t("Abriendo el juego…", "Opening the game…")
+        statusText = "Opening the game…"
 
         setContent {
             val useDark = when (themeMode) {
@@ -155,7 +143,7 @@ class ImportActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = t("Preparando el juego", "Preparing the game"),
+                                        text = "Preparing the game",
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier
@@ -164,9 +152,9 @@ class ImportActivity : ComponentActivity() {
                                     )
                                     StatusPill(
                                         text = when {
-                                            succeeded -> t("Listo", "Done")
-                                            failed -> t("Error", "Error")
-                                            else -> t("Preparando", "Preparing")
+                                            succeeded -> "Done"
+                                            failed -> "Error"
+                                            else -> "Preparing"
                                         },
                                         tone = when {
                                             succeeded -> StatusTone.READY
@@ -177,10 +165,7 @@ class ImportActivity : ComponentActivity() {
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = t(
-                                        "Solo hace falta una vez. Deja la app abierta hasta que termine (unos minutos).",
-                                        "This is needed only once. Keep the app open until it ends (a few minutes)."
-                                    ),
+                                    text = "This is needed only once. Keep the app open until it ends (a few minutes).",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -227,17 +212,17 @@ class ImportActivity : ComponentActivity() {
                                                     .weight(1f)
                                                     .heightIn(min = 52.dp)
                                             ) {
-                                                Text(t("Volver", "Back"))
+                                                Text("Back")
                                             }
                                             ExpressivePrimaryButton(
-                                                text = t("Reintentar", "Retry"),
+                                                text = "Retry",
                                                 onClick = { startImport() },
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
                                     } else {
                                         ExpressivePrimaryButton(
-                                            text = t("Volver", "Back"),
+                                            text = "Back",
                                             onClick = { finish() },
                                             modifier = Modifier.fillMaxWidth()
                                         )
@@ -267,7 +252,7 @@ class ImportActivity : ComponentActivity() {
         succeeded = false
         failed = false
         progressFraction = 0.02f
-        statusText = t("Abriendo el juego…", "Opening the game…")
+        statusText = "Opening the game…"
 
         val uri = Uri.parse(intent.getStringExtra(EXTRA_URI) ?: "")
         val name = intent.getStringExtra(EXTRA_NAME) ?: ""
@@ -291,14 +276,14 @@ class ImportActivity : ComponentActivity() {
                         work.path,
                         jobs
                     )
-                    if (rc != 0) error = Importer.error().ifBlank { t("Error desconocido", "Unknown error") }
+                    if (rc != 0) error = Importer.error().ifBlank { "Unknown error" }
                 } ?: run {
                     rc = 1
-                    error = t("No se pudo abrir el archivo del juego seleccionado", "Cannot open selected game file")
+                    error = "Cannot open selected game file"
                 }
             } catch (e: Exception) {
                 rc = 1
-                error = e.message?.takeIf { it.isNotBlank() } ?: t("Error desconocido", "Unknown error")
+                error = e.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
             } finally {
                 importInFlight.set(false)
             }
@@ -310,12 +295,12 @@ class ImportActivity : ComponentActivity() {
                 if (result == 0) {
                     progressFraction = 1f
                     succeeded = true
-                    statusText = t("Listo. Ya puedes jugar.", "Done. You can play now.")
+                    statusText = "Done. You can play now."
                     setResult(RESULT_OK)
                 } else {
                     failed = true
                     progressFraction = 0f
-                    statusText = t("No se pudo preparar el juego: ", "The game could not be prepared: ") + message
+                    statusText = "The game could not be prepared: " + message
                 }
             }
         }.start()

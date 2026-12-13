@@ -1,8 +1,5 @@
 # Persona 5 Royal for Android (native port)
 
-> [!WARNING]
-> **Maintenance of this port has been stopped.** This repository is no longer actively maintained.
-
 An Android app that runs **your own copy** of Persona 5 Royal (Nintendo Switch, version 1.0.0) natively on an arm64
 phone or tablet. The Switch's operating system services, its audio, video and input, and NVN (the Switch's graphics
 API) are reimplemented on Android, with Vulkan for the graphics. The game's own code runs directly on the phone's CPU:
@@ -123,30 +120,6 @@ adb logcat -s p5r:V > p5r-log.txt
 ```
 (run it before starting the game). Never attach game files, keys, or screenshots of copyrighted content beyond what
 the report needs.
-
-## En español
-
-> [!WARNING]
-> **Se ha detenido el mantenimiento de este port.** Este repositorio ya no recibe mantenimiento activo.
-
-Una app de Android que ejecuta **tu propia copia** de Persona 5 Royal (Switch, versión 1.0.0) de forma nativa en un
-móvil o tablet arm64. **No hace falta PC.** El APK no lleva nada del juego: lo lee de tu propio archivo.
-
-- **Discord** (canales en español e inglés), para novedades, ayuda y pruebas: https://discord.gg/rMgRneBTCe
-
-1. Copia al móvil tu `.nsp` (o `.xci`) de Persona 5 Royal 1.0.0 (el juego base, sin la actualización) y tu `prod.keys`
-   (por ejemplo a Descargas).
-2. Instala **P5R** desde [Releases](../../releases).
-3. Ábrelo y permite el acceso a todos los archivos.
-4. **Archivo del juego → Elegir**: tu `.nsp`/`.xci`. **Claves → Elegir**: tu `prod.keys`. La app guarda las claves en
-   su almacenamiento privado; no se suben ni se incluyen en el APK.
-5. Pulsa **Preparar el juego** y deja la app abierta: comprueba el juego y traduce sus shaders (unos dos minutos, una
-   sola vez).
-6. Pulsa **Jugar**.
-
-No borres ni muevas el archivo del juego: cada vez que juegas se lee de ahí. Puedes poner mods (estilo LayeredFS) en
-`Almacenamiento interno/Persona 5 Royal/mods/<Nombre>/romfs/...` (ver [docs/MODS.md](docs/MODS.md)). En **Icono → Elegir
-imagen** puedes crear un acceso directo con la imagen que quieras. No se proporcionan juegos ni claves.
 
 ## Credits and license
 

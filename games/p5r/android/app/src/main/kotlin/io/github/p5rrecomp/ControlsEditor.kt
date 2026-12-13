@@ -246,12 +246,10 @@ class ControlsEditor : ComponentActivity() {
     // Scoped invalidation counters: canvasTick redraws Canvas only; infoTick updates selected readout.
     private var canvasTick by mutableIntStateOf(0)
     private var infoTick by mutableIntStateOf(0)
-
-    private fun t(es: String, en: String): String = Lang.t(es, en)
     private fun configFile(): File = File(Launcher.dataDir(), "config.txt")
 
     private fun displayLabel(i: Int): String =
-        if (i == TouchLayoutCodec.STICK) t("Palanca", "Stick") else TouchLayoutCodec.NAMES[i]
+        if (i == TouchLayoutCodec.STICK) "Stick" else TouchLayoutCodec.NAMES[i]
 
     private fun radiusPx(i: Int, height: Float): Float =
         pos[i][2] * (if (i == TouchLayoutCodec.STICK) 1f else sizeScale) * height
@@ -397,7 +395,7 @@ class ControlsEditor : ComponentActivity() {
                     setResult(RESULT_OK)
                     finish()
                 } else {
-                    saveError = t("No se pudo guardar config.txt", "Could not write config.txt")
+                    saveError = "Could not write config.txt"
                 }
             }
         }.start()
@@ -461,7 +459,7 @@ class ControlsEditor : ComponentActivity() {
 
                 val colorScheme = MaterialTheme.colorScheme
                 val ext = LocalP5rColors.current
-                val canvasDesc = t("Lienzo de disposición de controles táctiles", "Touch controls layout canvas")
+                val canvasDesc = "Touch controls layout canvas"
 
                 Surface(color = colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -491,7 +489,7 @@ class ControlsEditor : ComponentActivity() {
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.size(6.dp))
-                                    Text(t("Mostrar barra", "Show toolbar"))
+                                    Text("Show toolbar")
                                 }
                             } else {
                                 Surface(
@@ -519,10 +517,7 @@ class ControlsEditor : ComponentActivity() {
                                                 val sp = TouchLayoutCodec.sizePercent(sel, pos[sel][2])
                                                 "${Lang.f("Seleccionado: %s", "Selected: %s", displayLabel(sel))}  ($xp%, $yp% · $sp%)"
                                             } else {
-                                                t(
-                                                    "Toca y arrastra cualquier control libremente. Usa el deslizador para cambiar tamaño.",
-                                                    "Tap and drag any control freely. Drag slider to resize selected control."
-                                                )
+                                                "Tap and drag any control freely. Drag slider to resize selected control."
                                             }
                                             Text(
                                                 text = headerText,
@@ -534,7 +529,7 @@ class ControlsEditor : ComponentActivity() {
                                             )
                                             if (overlapState > 0) {
                                                 StatusPill(
-                                                    text = Lang.f("Superpuestos: %d", "Overlapping controls: %d", overlapState),
+                                                    text = Lang.f("Overlapping controls: %d", overlapState),
                                                     tone = StatusTone.WARNING,
                                                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                                                 )
@@ -553,14 +548,14 @@ class ControlsEditor : ComponentActivity() {
                                                     sliderState.value = curR
                                                 }
                                             }
-                                            val resizeDesc = Lang.f("Cambiar tamaño de %s", "Resize %s", displayLabel(sel))
+                                            val resizeDesc = Lang.f("Resize %s", displayLabel(sel))
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = t("Tamaño", "Size"),
+                                                    text = "Size",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = colorScheme.onSurfaceVariant
                                                 )
@@ -599,9 +594,9 @@ class ControlsEditor : ComponentActivity() {
                                                 label = {
                                                     Text(
                                                         if (linkClusters) {
-                                                            t("Agrupar cruceta / ABXY", "Link D-pad / ABXY")
+                                                            "Link D-pad / ABXY"
                                                         } else {
-                                                            t("Movimiento libre", "Free move")
+                                                            "Free move"
                                                         }
                                                     )
                                                 },
@@ -626,7 +621,7 @@ class ControlsEditor : ComponentActivity() {
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.size(6.dp))
-                                                Text(t("Mover barra", "Move bar"))
+                                                Text("Move bar")
                                             }
                                             OutlinedButton(
                                                 onClick = { toolbarExpanded = false },
@@ -640,7 +635,7 @@ class ControlsEditor : ComponentActivity() {
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.size(6.dp))
-                                                Text(t("Ocultar", "Hide bar"))
+                                                Text("Hide bar")
                                             }
                                             OutlinedButton(
                                                 onClick = { undo() },
@@ -658,7 +653,7 @@ class ControlsEditor : ComponentActivity() {
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.size(6.dp))
-                                                Text(t("Deshacer", "Undo"))
+                                                Text("Undo")
                                             }
                                             if (sel in TouchLayoutCodec.NAMES.indices) {
                                                 OutlinedButton(
@@ -667,7 +662,7 @@ class ControlsEditor : ComponentActivity() {
                                                     border = BorderStroke(1.dp, colorScheme.outline),
                                                     modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
-                                                    Text(t("Restablecer botón", "Reset button"))
+                                                    Text("Reset button")
                                                 }
                                             }
                                             OutlinedButton(
@@ -676,17 +671,17 @@ class ControlsEditor : ComponentActivity() {
                                                 border = BorderStroke(1.dp, colorScheme.outline),
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
-                                                Text(t("Restablecer", "Reset"))
+                                                Text("Reset")
                                             }
                                             FilledTonalButton(
                                                 onClick = { requestClose() },
                                                 shapes = ButtonDefaults.shapes(),
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
-                                                Text(t("Cancelar", "Cancel"))
+                                                Text("Cancel")
                                             }
                                             ExpressivePrimaryButton(
-                                                text = if (saving) t("Guardando…", "Saving…") else t("Guardar", "Save"),
+                                                text = if (saving) "Saving…" else "Save",
                                                 enabled = !saving,
                                                 compact = true,
                                                 onClick = { saveAsync() }
@@ -704,22 +699,19 @@ class ControlsEditor : ComponentActivity() {
                                 shape = RoundedCornerShape(28.dp),
                                 title = {
                                     Text(
-                                        t("¿Descartar cambios sin guardar?", "Discard unsaved changes?"),
+                                        "Discard unsaved changes?",
                                         modifier = Modifier.semantics { heading() }
                                     )
                                 },
                                 text = {
                                     Text(
-                                        t(
-                                            "Tus cambios en la posición de los controles todavía no se han guardado.",
-                                            "Your control layout changes have not been saved yet."
-                                        ),
+                                        "Your control layout changes have not been saved yet.",
                                         color = colorScheme.onSurfaceVariant
                                     )
                                 },
                                 confirmButton = {
                                     ExpressivePrimaryButton(
-                                        text = t("Descartar", "Discard"),
+                                        text = "Discard",
                                         compact = true,
                                         onClick = {
                                             showDiscardDialog = false
@@ -733,7 +725,7 @@ class ControlsEditor : ComponentActivity() {
                                         shapes = ButtonDefaults.shapes(),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text(t("Seguir editando", "Keep editing"))
+                                        Text("Keep editing")
                                     }
                                 }
                             )
@@ -746,7 +738,7 @@ class ControlsEditor : ComponentActivity() {
                                 shape = RoundedCornerShape(28.dp),
                                 title = {
                                     Text(
-                                        t("Error", "Error"),
+                                        "Error",
                                         modifier = Modifier.semantics { heading() }
                                     )
                                 },
@@ -757,14 +749,14 @@ class ControlsEditor : ComponentActivity() {
                                         shapes = ButtonDefaults.shapes(),
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text(t("Aceptar", "OK"))
+                                        Text("OK")
                                     }
                                 }
                             )
                         }
 
                         if (saving) {
-                            BusyDialog(t("Guardando…", "Saving…"))
+                            BusyDialog("Saving…")
                         }
                     }
                 }
@@ -781,7 +773,7 @@ class ControlsEditor : ComponentActivity() {
     ) {
         val colorScheme = MaterialTheme.colorScheme
         val ext = LocalP5rColors.current
-        val stickText = t("Palanca", "Stick")
+        val stickText = "Stick"
 
         Canvas(
             modifier = modifier

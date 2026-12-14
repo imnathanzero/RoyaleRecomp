@@ -15,11 +15,6 @@
 #include <unordered_map>
 #include <vector>
 
-#if NX_NCE && !defined(_WIN32)
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
-
 #include <nx/game.h>
 #include <nx/runtime.h>
 
@@ -787,63 +782,108 @@ void cull_job_hook(CPU& c) {
     }
 }
 
-// 60 fps textbox glyph fade fix (main+0xebdc80, patch site main+0xebdd4c..0xebdd94 in v1.0.0 BID 708BCACA873EA32B):
-// Standard P5R dialogue boxes and text fast-forward set char_alpha_step = 0xFF (255), meaning instant 100% opacity on
-// Frame 1 with zero fade and zero horizontal slide (return w0 = 0). At 60 fps, the original integer division
-// `sdiv w20, (raw_step * 30), target_fps` truncated 0xFF to (255 * 30) / 60 = 127 (and truncated raw_step = 1 to 0),
-// causing every "no-fade" (0xFF) textbox character to fade and slide across 3 frames (0 -> 127 -> 254 -> 255) while
-// 30 fps had no fade at all. Snap 0xFF immediately to 0xFF on Frame 1 (matching 30 fps), keep 0 paused at 0, and
-// compute intentional fades (1..254, e.g. 0x20 / 0x34) in floating-point `round(dt * 30.0f * raw_step)` clamped to [1, 255].
-void patch_textbox_fade_step(uint64_t main_base) {
-#if NX_NCE && !defined(_WIN32)
+// 60 fps dialogue textbox glyph reveal & fade fix (main+0xebdc80 in v1.0.0 BID 708BCACA873EA32B):
+// P5R's main talk box (main+0xefc49c..0xefc4b0) sets alpha_step = 0x34 (52) and prev_threshold = 0x32 (50); every
+// other textbox config in the game also satisfies alpha_step >= prev_threshold (255/255, 255/32, 32/0). At native
+// 30 fps (dt = 1/30 s), glyph[0] advances to 52 >= 50 on Frame 1, which immediately unlocks glyph[1] in the same
+// left-to-right pass (main+0xebcdb0), cascading across all glyphs so the full line appears at once and fades uniformly
+// to alpha 255 in 5 frames (~0.133 s after Frame 1, triggering state 4 and the continue-arrow spike).
+// At 60+ fps, scaling alpha_step down by dt*30 (52 -> ~26) while leaving prev_threshold unscaled at 50 drops step
+// below prev_threshold: Frame 1 only reveals glyph[0] (lone first-letter flash on a hitch) and steady 60 fps degrades
+// the all-at-once fade into a slow character-by-character typewriter that also delays alpha==255 / state-4 readiness.
+// Replace main+0xebdc80 with a clean C++ hook that:
+//   1. Keeps 0xFF instant (no fade/slide) and 0x00 paused.
+//   2. Scales fades (1..254) in real time via round(dt * 30 * raw_step), clamped to [1, 255].
+//   3. When raw_step >= prev_threshold, clamps the effective unlock threshold to min(prev_threshold, step) (>= 1),
+//      restoring the exact 30 fps Frame-1 uniform cascade and real-time fade/continue-spike timing at any frame rate
+//      while still requiring prev_alpha >= 1 so multi-line wait_ctrl (main+0xebde10) tags remain properly gated.
+void textbox_glyph_fade_hook(CPU& c) {
+    const uint64_t line = c.x[0];
+    const uint64_t glyph = c.x[1];
+    if (!line || !glyph) {
+        c.x[0] = 0;
+        return;
+    }
+    const uint32_t prev_threshold = uint32_t(c.x[2]) & 0xffu;
+    const uint32_t raw_step = uint32_t(c.x[3]) & 0xffu;
+
+    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    const double dt = g ? double(ld<uint64_t>(g + 0x50)) / kTicks : (1.0 / 30.0);
+
+    uint32_t step = raw_step;
+    if (raw_step != 0u && raw_step != 0xffu) {
+        const int rounded = int(std::lround(dt * 30.0 * double(raw_step)));
+        step = uint32_t(std::clamp(rounded, 1, 255));
+    }
+
+    const uint32_t eff_threshold =
+        (raw_step >= prev_threshold && prev_threshold > 0u && step > 0u) ? std::min(prev_threshold, step) : prev_threshold;
+
+    const uint64_t prev_glyph = ld<uint64_t>(glyph + 0x38);
+    const uint64_t prev_line = ld<uint64_t>(line + 0x38);
+    bool can_advance = false;
+    if (prev_glyph != 0) {
+        const uint32_t prev_alpha = ld<uint32_t>(prev_glyph + 0x18) & 0xffu;
+        can_advance = prev_alpha >= eff_threshold;
+    } else if (prev_line == 0) {
+        can_advance = true;
+    } else {
+        const uint64_t prev_tail = ld<uint64_t>(prev_line + 0x30);
+        if (prev_tail == 0) {
+            can_advance = true;
+        } else {
+            const uint32_t prev_alpha = ld<uint32_t>(prev_tail + 0x18) & 0xffu;
+            const uint8_t prev_flags = ld<uint8_t>(prev_tail + 0x1f);
+            const uint8_t cur_flags = ld<uint8_t>(glyph + 0x1f);
+            if (prev_flags == 0u || prev_flags == cur_flags)
+                can_advance = prev_alpha >= eff_threshold;
+            else
+                can_advance = prev_alpha == 0xffu;
+        }
+    }
+
+    if (can_advance && prev_line != 0 && ld<uint64_t>(line + 0x28) == glyph && ld<uint32_t>(line + 0x64) == 0u) {
+        CPU saved = c;
+        c.x[0] = prev_line;
+        call(c, g_main_base + 0xebde10);
+        const uint32_t waiting = uint32_t(c.x[0]);
+        c = saved;
+        if (waiting != 0u) can_advance = false;
+    }
+
+    if (can_advance) {
+        const uint32_t rgba = ld<uint32_t>(glyph + 0x18);
+        const uint32_t alpha = rgba & 0xffu;
+        const uint32_t next_alpha = std::min<uint32_t>(0xffu, alpha + step);
+        st<uint32_t>(glyph + 0x18, (rgba & ~0xffu) | next_alpha);
+    }
+
+    uint32_t slide = 0;
+    if (ld<uint8_t>(glyph + 0x18) != 0xffu && ld<uint8_t>(glyph + 0x1f) == 1u) {
+        const uint32_t fc = ld<uint16_t>(glyph + 0x2);
+        slide = uint32_t(32 - int(((fc * 2u) % 5u) * 16u));
+    }
+    c.x[0] = slide;
+}
+
+void install_textbox_fade_fix(uint64_t main_base) {
     if (env_int("NX_P5R_FIX_TEXTBOX_FADE", 1) == 0) return;
-    constexpr uint64_t kFadeSiteOff = 0xebdd4c;
-    const uint64_t site = main_base + kFadeSiteOff;
-    if (ld<uint32_t>(site) != 0x12001e88u ||       // and w8, w20, #0xff
-        ld<uint32_t>(site + 0x04) != 0x528003c9u || // mov w9, #30
-        ld<uint32_t>(site + 0x14) != 0x9402d4d8u || // bl 0xf730c0 (frame_delta_seconds)
-        ld<uint32_t>(site + 0x48) != 0x1a88b128u) { // csel w8, w9, w8, lt
-        log("p5r: textbox fade site main+0x%llx did not match v1.0.0 signature: skipped",
-            (unsigned long long)kFadeSiteOff);
+    constexpr uint64_t kGlyphFadeOff = 0xebdc80;
+#if NX_NCE
+    const uint64_t fn = main_base + kGlyphFadeOff;
+    if (ld<uint32_t>(fn) != 0xfc1d0fe8u ||          // str d8, [sp, #-0x30]!
+        ld<uint32_t>(fn + 0xb4) != 0x6b22013fu ||   // cmp w9, w2, uxtb (prev_threshold check)
+        ld<uint32_t>(fn + 0xe0) != 0x9402d4d8u) {   // bl 0xf730c0 (frame_delta_seconds)
+        log("p5r: textbox glyph fade site main+0x%llx did not match v1.0.0 signature: skipped",
+            (unsigned long long)kGlyphFadeOff);
         return;
     }
-    static constexpr uint32_t kPatch[19] = {
-        0x12001e88u,  // 0xebdd4c: and   w8, w20, #0xff
-        0x7103fd1fu,  // 0xebdd50: cmp   w8, #0xff
-        0x54000220u,  // 0xebdd54: b.eq  0xebdd98        (0xFF = instant / no fade, matches 30 fps)
-        0x34000208u,  // 0xebdd58: cbz   w8, 0xebdd98    (0x00 = paused fade)
-        0x2a0803f4u,  // 0xebdd5c: mov   w20, w8
-        0x9402d4d8u,  // 0xebdd60: bl    0xf730c0        (s0 = frame_delta_seconds)
-        0x1e220281u,  // 0xebdd64: scvtf s1, w20
-        0x1e27d002u,  // 0xebdd68: fmov  s2, #30.0
-        0x1e220800u,  // 0xebdd6c: fmul  s0, s0, s2
-        0x1e210800u,  // 0xebdd70: fmul  s0, s0, s1
-        0x1e240008u,  // 0xebdd74: fcvtas w8, s0
-        0x7100051fu,  // 0xebdd78: cmp   w8, #1
-        0x1a9fa508u,  // 0xebdd7c: csinc w8, w8, wzr, ge
-        0x52801fe9u,  // 0xebdd80: mov   w9, #0xff
-        0x7103fd1fu,  // 0xebdd84: cmp   w8, #0xff
-        0x1a89b108u,  // 0xebdd88: csel  w8, w8, w9, lt
-        0xd503201fu,  // 0xebdd8c: nop
-        0xd503201fu,  // 0xebdd90: nop
-        0xd503201fu,  // 0xebdd94: nop
-    };
-    const uint64_t ps = uint64_t(sysconf(_SC_PAGESIZE));
-    const uint64_t lo = site & ~(ps - 1);
-    const uint64_t hi = (site + sizeof(kPatch) + ps - 1) & ~(ps - 1);
-    if (mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE | PROT_EXEC) != 0 &&
-        mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE) != 0) {
-        log("p5r: mprotect failed for textbox fade fix at main+0x%llx", (unsigned long long)kFadeSiteOff);
-        return;
-    }
-    std::memcpy(reinterpret_cast<void*>(site), kPatch, sizeof(kPatch));
-    mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_EXEC);
-    __builtin___clear_cache(reinterpret_cast<char*>(site), reinterpret_cast<char*>(site + sizeof(kPatch)));
-    log("p5r: patched 60 fps textbox fade step at main+0x%llx (0xFF instant no-fade preserved)",
-        (unsigned long long)kFadeSiteOff);
-#else
-    (void)main_base;
 #endif
+    if (hook_function(main_base + kGlyphFadeOff, textbox_glyph_fade_hook))
+        log("p5r: hooked 60 fps textbox glyph fade at main+0x%llx (real-time fade + cascade threshold preserved)",
+            (unsigned long long)kGlyphFadeOff);
+    else
+        log("p5r: textbox glyph fade at main+0x%llx could not be hooked", (unsigned long long)kGlyphFadeOff);
 }
 
 }  // namespace
@@ -889,7 +929,7 @@ void game::after_init() {
     const LoadedModule* m = module_at(find_symbol("nnMain"));
     if (m && (g_interval_setter = hook_function(m->base + 0x1048ee0, interval_setter_hook))) {
         g_main_base = m->base;
-        patch_textbox_fade_step(m->base);
+        install_textbox_fade_fix(m->base);
         if (env_flag("NX_NO_CROWD")) {
             if (hook_function(m->base + 0xaa09e0, crowd_draw_hook))
                 log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa09e0)");

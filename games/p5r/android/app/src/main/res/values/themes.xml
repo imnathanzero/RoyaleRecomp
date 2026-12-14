@@ -2,7 +2,7 @@
 <resources>
     <style name="LauncherTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#1A1112</item>
-        <item name="android:statusBarColor">#1A1112</item>
-        <item name="android:navigationBarColor">#1A1112</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

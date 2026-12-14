@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -492,7 +493,158 @@ fun PickerSettingCard(
     }
 }
 
+val ActionButtonShape = RoundedCornerShape(14.dp)
+val ActionButtonPressedShape = RoundedCornerShape(8.dp)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ActionItemContent(
+    title: String,
+    subtitle: String? = null,
+    primaryLabel: String,
+    primaryEnabled: Boolean = true,
+    primaryTonal: Boolean = true,
+    onPrimaryClick: () -> Unit,
+    secondaryLabel: String? = null,
+    secondaryEnabled: Boolean = true,
+    onSecondaryClick: (() -> Unit)? = null,
+    inlineActions: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalP5rColors.current
+    val buttonShapes = ButtonDefaults.shapes(
+        shape = ActionButtonShape,
+        pressedShape = ActionButtonPressedShape
+    )
+    val compactPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
+    val hasSecondary = secondaryLabel != null && onSecondaryClick != null
+
+    @Composable
+    fun PrimaryBtn(btnModifier: Modifier, compact: Boolean) {
+        if (primaryTonal) {
+            FilledTonalButton(
+                onClick = onPrimaryClick,
+                enabled = primaryEnabled,
+                shapes = buttonShapes,
+                contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
+                modifier = btnModifier.heightIn(min = 48.dp)
+            ) {
+                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            OutlinedButton(
+                onClick = onPrimaryClick,
+                enabled = primaryEnabled,
+                shapes = buttonShapes,
+                contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
+                border = BorderStroke(
+                    1.dp,
+                    if (primaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = btnModifier.heightIn(min = 48.dp)
+            ) {
+                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+
+    @Composable
+    fun SecondaryBtn(btnModifier: Modifier, compact: Boolean) {
+        val label = secondaryLabel ?: return
+        val onClick = onSecondaryClick ?: return
+        OutlinedButton(
+            onClick = onClick,
+            enabled = secondaryEnabled,
+            shapes = buttonShapes,
+            contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
+            border = BorderStroke(
+                1.dp,
+                if (secondaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = btnModifier.heightIn(min = 48.dp)
+        ) {
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    @Composable
+    fun TitleBlock(blockModifier: Modifier) {
+        Column(modifier = blockModifier) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (primaryEnabled || (hasSecondary && secondaryEnabled)) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    ext.disabledText
+                }
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    if (!inlineActions) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            TitleBlock(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(12.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PrimaryBtn(Modifier.weight(1f), compact = false)
+                if (hasSecondary) {
+                    SecondaryBtn(Modifier.weight(1f), compact = false)
+                }
+            }
+        }
+    } else {
+        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+            val placeTrailing = !hasSecondary || maxWidth >= 440.dp
+            if (placeTrailing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TitleBlock(Modifier.weight(1f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PrimaryBtn(Modifier, compact = true)
+                        if (hasSecondary) {
+                            SecondaryBtn(Modifier, compact = true)
+                        }
+                    }
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TitleBlock(Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PrimaryBtn(Modifier, compact = true)
+                        if (hasSecondary) {
+                            SecondaryBtn(Modifier, compact = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ActionItemCard(
     title: String,
@@ -504,79 +656,23 @@ fun ActionItemCard(
     secondaryLabel: String? = null,
     secondaryEnabled: Boolean = true,
     onSecondaryClick: (() -> Unit)? = null,
+    inlineActions: Boolean = false,
     index: Int,
     count: Int
 ) {
-    val ext = LocalP5rColors.current
     SegmentedItemCard(index = index, count = count) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (primaryEnabled || (secondaryLabel != null && secondaryEnabled)) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                ext.disabledText
-            }
+        ActionItemContent(
+            title = title,
+            subtitle = subtitle,
+            primaryLabel = primaryLabel,
+            primaryEnabled = primaryEnabled,
+            primaryTonal = primaryTonal,
+            onPrimaryClick = onPrimaryClick,
+            secondaryLabel = secondaryLabel,
+            secondaryEnabled = secondaryEnabled,
+            onSecondaryClick = onSecondaryClick,
+            inlineActions = inlineActions
         )
-        if (!subtitle.isNullOrEmpty()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (primaryTonal) {
-                FilledTonalButton(
-                    onClick = onPrimaryClick,
-                    enabled = primaryEnabled,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onPrimaryClick,
-                    enabled = primaryEnabled,
-                    shapes = ButtonDefaults.shapes(),
-                    border = BorderStroke(
-                        1.dp,
-                        if (primaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (secondaryLabel != null && onSecondaryClick != null) {
-                OutlinedButton(
-                    onClick = onSecondaryClick,
-                    enabled = secondaryEnabled,
-                    shapes = ButtonDefaults.shapes(),
-                    border = BorderStroke(
-                        1.dp,
-                        if (secondaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
     }
 }
 
@@ -720,8 +816,8 @@ fun ExpressivePrimaryButton(
         onClick = onClick,
         enabled = enabled,
         shapes = ButtonDefaults.shapes(
-            shape = RoundedCornerShape(if (compact) 14.dp else 20.dp),
-            pressedShape = RoundedCornerShape(10.dp)
+            shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
+            pressedShape = ActionButtonPressedShape
         ),
         colors = ButtonDefaults.buttonColors(
             containerColor = ext.vividPrimary,

@@ -20,6 +20,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -44,16 +47,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Extension
@@ -69,6 +76,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -437,7 +445,13 @@ class Launcher : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         themeMode = AppThemeMode.load(this)
         for (o in optionDefs) picks[o.key] = o.defaultPick
         if (savedInstanceState != null) savedTab = savedInstanceState.getInt("tab", 0)
@@ -450,6 +464,19 @@ class Launcher : ComponentActivity() {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
             }
             SideEffect {
+                val barStyle = if (useDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
                 val ctrl = WindowCompat.getInsetsController(window, window.decorView)
                 ctrl.isAppearanceLightStatusBars = !useDark
                 ctrl.isAppearanceLightNavigationBars = !useDark
@@ -558,11 +585,25 @@ class Launcher : ComponentActivity() {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 640.dp
+            val wideScreenWidth = maxWidth
 
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = if (isWide) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = if (isWide) {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                                )
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                },
                 bottomBar = {
                     if (!isWide) {
                         NavigationBar(
@@ -583,26 +624,23 @@ class Launcher : ComponentActivity() {
                     }
                 }
             ) { innerPadding ->
-                val startPad = innerPadding.calculateStartPadding(layoutDirection)
-                val endPad = innerPadding.calculateEndPadding(layoutDirection)
-                val topPad = innerPadding.calculateTopPadding()
-                val bottomInset = innerPadding.calculateBottomPadding()
-                val bottomContentPadding = bottomInset + 24.dp
-
                 if (isWide) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = startPad, top = topPad, end = endPad)
-                    ) {
+                    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+                    val safeTop = safePadding.calculateTopPadding()
+                    val safeBottom = safePadding.calculateBottomPadding()
+                    val safeEnd = safePadding.calculateEndPadding(layoutDirection)
+                    val heroWidth = if (wideScreenWidth >= 840.dp) 310.dp else 276.dp
+
+                    Row(modifier = Modifier.fillMaxSize()) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .padding(bottom = bottomInset)
+                            windowInsets = WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Vertical + WindowInsetsSides.Start
+                            ),
+                            modifier = Modifier.fillMaxHeight()
                         ) {
                             val selectedTab = activeNavTab
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.weight(1f))
                             navItems.forEachIndexed { idx, item ->
                                 val selected = selectedTab == idx
                                 NavigationRailItem(
@@ -623,16 +661,19 @@ class Launcher : ComponentActivity() {
                                     }
                                 )
                             }
+                            Spacer(Modifier.weight(1f))
                         }
                         Column(
+                            verticalArrangement = Arrangement.Center,
                             modifier = Modifier
-                                .width(310.dp)
+                                .width(heroWidth)
                                 .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
                                 .padding(
                                     start = 16.dp,
-                                    end = 16.dp,
-                                    top = 14.dp,
-                                    bottom = bottomContentPadding
+                                    end = 12.dp,
+                                    top = safeTop + 16.dp,
+                                    bottom = safeBottom + 16.dp
                                 )
                         ) {
                             LaunchHeroCard()
@@ -647,8 +688,10 @@ class Launcher : ComponentActivity() {
                             TabPagerContent(
                                 pagerState = pagerState,
                                 isWide = true,
-                                bottomBarInset = bottomInset,
-                                bottomContentPadding = bottomContentPadding,
+                                topContentPadding = safeTop + 8.dp,
+                                endContentPadding = safeEnd + 16.dp,
+                                bottomBarInset = safeBottom,
+                                bottomContentPadding = safeBottom + 24.dp,
                                 modifier = Modifier
                                     .widthIn(max = 720.dp)
                                     .fillMaxSize()
@@ -656,6 +699,12 @@ class Launcher : ComponentActivity() {
                         }
                     }
                 } else {
+                    val startPad = innerPadding.calculateStartPadding(layoutDirection)
+                    val endPad = innerPadding.calculateEndPadding(layoutDirection)
+                    val topPad = innerPadding.calculateTopPadding()
+                    val bottomInset = innerPadding.calculateBottomPadding()
+                    val bottomContentPadding = bottomInset + 24.dp
+
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -678,6 +727,8 @@ class Launcher : ComponentActivity() {
                         TabPagerContent(
                             pagerState = pagerState,
                             isWide = false,
+                            topContentPadding = 4.dp,
+                            endContentPadding = 16.dp,
                             bottomBarInset = bottomInset,
                             bottomContentPadding = bottomContentPadding,
                             modifier = Modifier
@@ -731,7 +782,10 @@ class Launcher : ComponentActivity() {
                                 showSaveImportDialog = false
                                 pickFolderLauncher.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
                             },
-                            shapes = ButtonDefaults.shapes(),
+                            shapes = ButtonDefaults.shapes(
+                                shape = ActionButtonShape,
+                                pressedShape = ActionButtonPressedShape
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -779,10 +833,10 @@ class Launcher : ComponentActivity() {
     @Composable
     private fun LaunchHeroCard() {
         val ext = LocalP5rColors.current
+        val heroSummary = if (isReady) "Persona 5 Royal" else statusMessage
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -798,7 +852,7 @@ class Launcher : ComponentActivity() {
                         }
                         drawPath(slash, color = ext.heroSlash)
                     }
-                    .padding(18.dp)
+                    .padding(20.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -822,14 +876,14 @@ class Launcher : ComponentActivity() {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = statusMessage,
+                    text = heroSummary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 ExpressivePrimaryButton(
                     text = playLabel,
                     onClick = { onPlayClick() },
@@ -844,8 +898,7 @@ class Launcher : ComponentActivity() {
         val ext = LocalP5rColors.current
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -926,12 +979,13 @@ class Launcher : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun PermissionBannerCard() {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = LocalP5rColors.current.warnBg,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 4.dp, bottom = 6.dp)
@@ -949,6 +1003,10 @@ class Launcher : ComponentActivity() {
                 )
                 FilledTonalButton(
                     onClick = { askAccess() },
+                    shapes = ButtonDefaults.shapes(
+                        shape = ActionButtonShape,
+                        pressedShape = ActionButtonPressedShape
+                    ),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Grant access")
@@ -961,6 +1019,8 @@ class Launcher : ComponentActivity() {
     private fun TabPagerContent(
         pagerState: PagerState,
         isWide: Boolean,
+        topContentPadding: Dp,
+        endContentPadding: Dp,
         bottomBarInset: Dp,
         bottomContentPadding: Dp,
         modifier: Modifier = Modifier
@@ -986,11 +1046,11 @@ class Launcher : ComponentActivity() {
                     state = listState,
                     contentPadding = PaddingValues(
                         start = 16.dp,
-                        end = 16.dp,
-                        top = 4.dp,
+                        end = endContentPadding,
+                        top = topContentPadding,
                         bottom = bottomContentPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                 when (tab) {
@@ -1005,25 +1065,36 @@ class Launcher : ComponentActivity() {
                                 topPadding = if (showStatusNote) 12.dp else 6.dp
                             )
                         }
-                        item(key = "game_file") {
-                            ActionItemCard(
-                                title = "Game file (.nsp / .xci)",
-                                subtitle = gameSubtitle,
-                                primaryLabel = "Choose game",
-                                onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
-                                index = 0,
-                                count = 2
-                            )
-                        }
-                        item(key = "keys_file") {
-                            ActionItemCard(
-                                title = "Keys (prod.keys)",
-                                subtitle = keysSubtitle,
-                                primaryLabel = "Choose keys",
-                                onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
-                                index = 1,
-                                count = 2
-                            )
+                        item(key = "game_files_group") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    ActionItemContent(
+                                        title = "Game file (.nsp / .xci)",
+                                        subtitle = gameSubtitle,
+                                        primaryLabel = "Choose game",
+                                        onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
+                                        inlineActions = isWide,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                    ActionItemContent(
+                                        title = "Keys (prod.keys)",
+                                        subtitle = keysSubtitle,
+                                        primaryLabel = "Choose keys",
+                                        onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
+                                        inlineActions = isWide,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                            }
                         }
                         item { SectionSubheading("Shortcut") }
                         item(key = "shortcut_icon") {
@@ -1032,6 +1103,7 @@ class Launcher : ComponentActivity() {
                                 subtitle = "Create a home-screen shortcut with your own image",
                                 primaryLabel = "Choose a picture",
                                 onPrimaryClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
+                                inlineActions = isWide,
                                 index = 0,
                                 count = 1
                             )
@@ -1106,6 +1178,7 @@ class Launcher : ComponentActivity() {
                                         controlsEditorLauncher.launch(Intent(this@Launcher, ControlsEditor::class.java))
                                     }
                                 },
+                                inlineActions = isWide,
                                 index = g1.size,
                                 count = g1.size + 1
                             )
@@ -1172,6 +1245,7 @@ class Launcher : ComponentActivity() {
                                 secondaryLabel = "Refresh",
                                 secondaryEnabled = storageGranted && !isScanningMods,
                                 onSecondaryClick = { refresh() },
+                                inlineActions = isWide,
                                 index = 0,
                                 count = overviewCardCount
                             )
@@ -1190,6 +1264,7 @@ class Launcher : ComponentActivity() {
                                     secondaryLabel = "Disable all",
                                     secondaryEnabled = storageGranted && anyOn,
                                     onSecondaryClick = { setAllMods(false) },
+                                    inlineActions = isWide,
                                     index = 1,
                                     count = overviewCardCount
                                 )
@@ -1236,6 +1311,7 @@ class Launcher : ComponentActivity() {
                                 onSecondaryClick = {
                                     if (!hasAccess()) askAccess() else exportSaves()
                                 },
+                                inlineActions = isWide,
                                 index = 0,
                                 count = 1
                             )
@@ -1250,6 +1326,7 @@ class Launcher : ComponentActivity() {
                                 secondaryLabel = "Remove",
                                 secondaryEnabled = hasCustomDriver,
                                 onSecondaryClick = { removeDriver() },
+                                inlineActions = isWide,
                                 index = 0,
                                 count = 2
                             )
@@ -1261,6 +1338,7 @@ class Launcher : ComponentActivity() {
                                 onPrimaryClick = {
                                     if (!hasAccess()) askAccess() else exportLogs()
                                 },
+                                inlineActions = isWide,
                                 index = 1,
                                 count = 2
                             )
@@ -1273,8 +1351,8 @@ class Launcher : ComponentActivity() {
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(bottom = bottomBarInset)
-                            .height(28.dp)
+                            .padding(bottom = if (isWide) 0.dp else bottomBarInset)
+                            .height(if (isWide) 28.dp + bottomBarInset else 28.dp)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(Color.Transparent, surfaceColor)

@@ -86,6 +86,19 @@ struct PadState {
     int32_t lx = 0, ly = 0, rx = 0, ry = 0;
 };
 void read_pad(PadState& p);  // player 1
+
+// Six-axis motion state in Nintendo Switch nn::hid::SixAxisSensorState units and coordinate frame:
+//   +X right, +Y forward, +Z up; accel in G; gyro in rev/s; angle in rev; direction = 3x3 basis matrix.
+struct MotionState {
+    float ax = 0.0f, ay = 0.0f, az = 1.0f;
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+    float angle_x = 0.0f, angle_y = 0.0f, angle_z = 0.0f;
+    float direction[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    bool connected = true;
+};
+void read_motion(MotionState& m);
+void motion_set_active(bool active);
+void motion_recenter();
 // Player 1's vibration, 0 (off) .. 1 (strongest), whenever the game changes it; it holds until the next call.
 // Android: an external controller's motors, else the device's own; nothing elsewhere.
 // NX_VIBRATION=<0..100>: the strength in percent, 0 off.

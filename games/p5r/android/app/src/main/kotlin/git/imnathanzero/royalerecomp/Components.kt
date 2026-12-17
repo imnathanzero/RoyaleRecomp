@@ -288,10 +288,20 @@ fun ConnectedChoiceCard(
     enabled: Boolean = true,
     index: Int,
     count: Int,
+    columnsPerRow: Int? = null,
     onSelect: (Int) -> Unit
 ) {
     val ext = LocalP5rColors.current
     val borderColor = if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+    val rows = remember(labels, columnsPerRow) {
+        val indexed = labels.withIndex().toList()
+        if (columnsPerRow != null && columnsPerRow > 0 && indexed.size > columnsPerRow) {
+            indexed.chunked(columnsPerRow)
+        } else {
+            listOf(indexed)
+        }
+    }
+    val minBtnHeight = if (rows.size > 1) 56.dp else 48.dp
     SegmentedItemCard(index = index, count = count) {
         Text(
             text = title,
@@ -307,48 +317,51 @@ fun ConnectedChoiceCard(
             )
         }
         Spacer(Modifier.height(8.dp))
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            labels.forEachIndexed { i, label ->
-                val selected = i == selectedIndex
-                SegmentedButton(
-                    selected = selected,
-                    onClick = { if (enabled) onSelect(i) },
-                    enabled = enabled,
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = i,
-                        count = labels.size,
-                        baseShape = RoundedCornerShape(12.dp)
-                    ),
-                    border = SegmentedButtonDefaults.borderStroke(color = borderColor),
-                    colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        activeBorderColor = borderColor,
-                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-                        inactiveBorderColor = borderColor,
-                        disabledActiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledActiveContentColor = ext.disabledText,
-                        disabledActiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        disabledInactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledInactiveContentColor = ext.disabledText,
-                        disabledInactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    icon = {},
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        rows.forEachIndexed { rowIdx, rowItems ->
+            if (rowIdx > 0) Spacer(Modifier.height(8.dp))
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                rowItems.forEachIndexed { colIdx, item ->
+                    val selected = item.index == selectedIndex
+                    SegmentedButton(
+                        selected = selected,
+                        onClick = { if (enabled) onSelect(item.index) },
+                        enabled = enabled,
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = colIdx,
+                            count = rowItems.size,
+                            baseShape = RoundedCornerShape(12.dp)
                         ),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        border = SegmentedButtonDefaults.borderStroke(color = borderColor),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            activeBorderColor = borderColor,
+                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurface,
+                            inactiveBorderColor = borderColor,
+                            disabledActiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledActiveContentColor = ext.disabledText,
+                            disabledActiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            disabledInactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledInactiveContentColor = ext.disabledText,
+                            disabledInactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        icon = {},
+                        modifier = Modifier.heightIn(min = minBtnHeight)
+                    ) {
+                        Text(
+                            text = item.value,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

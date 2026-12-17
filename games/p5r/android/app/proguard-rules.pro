@@ -3,6 +3,7 @@
     public static native <methods>;
     native <methods>;
 }
+-keep class git.imnathanzero.royalerecomp.ControllerMotionBridge { *; }
 
 # Keep Android entry points declared in AndroidManifest.xml
 -keep public class git.imnathanzero.royalerecomp.Launcher { *; }

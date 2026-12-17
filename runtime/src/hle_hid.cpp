@@ -14,6 +14,7 @@
 #include <nx/runtime.h>
 
 #include "ipc.h"
+#include "motion.h"
 #include "platform.h"
 
 namespace nx {
@@ -350,61 +351,82 @@ void GetTouchScreenState(CPU& c) {
     st<int32_t>(c.x[0] + 8, 0);
 }
 
+std::atomic<int> g_sixaxis_active_count{0};
+uint64_t g_sixaxis_last_ns = 0;
+
 void populate_sixaxis(uint64_t s) {
     for (uint64_t k = 0; k < 0x5c; k += 4) st<uint32_t>(s + k, 0);
-    st<int64_t>(s, 16666666);           // deltaTime: ~16.6ms
-    st<int64_t>(s + 8, int64_t(g_sampling));
-    // Acceleration: 1G downwards on Y axis (rest state)
-    st<float>(s + 0x10, 0.0f);          // acc.x
-    st<float>(s + 0x14, -1.0f);         // acc.y (-1G)
-    st<float>(s + 0x18, 0.0f);          // acc.z
-
-    // Read current right-stick / gyro inputs to simulate motion aiming (e.g. Darts minigame)
-    PadState p{};
-    read_pad(p);
-    float rx = float(p.rx) / float(kStickMax);
-    float ry = float(p.ry) / float(kStickMax);
-
-    static float angle_x = 0.0f, angle_y = 0.0f;
-    static uint64_t last_time = 0;
     uint64_t now = monotonic_ns();
-    float dt = (last_time && now > last_time) ? float(now - last_time) * 1e-9f : 0.016f;
-    if (dt > 0.1f) dt = 0.016f;
-    last_time = now;
+    int64_t delta_ns = (g_sixaxis_last_ns && now > g_sixaxis_last_ns)
+                           ? std::min<int64_t>(int64_t(now - g_sixaxis_last_ns), 100'000'000)
+                           : 16'666'666;
+    g_sixaxis_last_ns = now;
 
-    float ang_vel_x = rx * 3.14159f;   // rad/s
-    float ang_vel_y = ry * 3.14159f;
-    angle_x = std::clamp(angle_x + ang_vel_x * dt, -1.57f, 1.57f);
-    angle_y = std::clamp(angle_y + ang_vel_y * dt, -1.57f, 1.57f);
-    if (std::abs(rx) < 0.05f) angle_x *= 0.95f;
-    if (std::abs(ry) < 0.05f) angle_y *= 0.95f;
+    MotionState m{};
+    read_motion(m);
 
-    st<float>(s + 0x1c, ang_vel_x);     // angularVelocity.x
-    st<float>(s + 0x20, ang_vel_y);     // angularVelocity.y
-    st<float>(s + 0x24, 0.0f);          // angularVelocity.z
-
-    st<float>(s + 0x28, angle_x);       // angle.x
-    st<float>(s + 0x2c, angle_y);       // angle.y
-    st<float>(s + 0x30, 0.0f);          // angle.z
-
-    // Rotation direction matrix (3x3 float matrix at 0x34..0x54)
-    st<float>(s + 0x34, 1.0f);          // direction.x = (1, 0, 0)
-    st<float>(s + 0x44, 1.0f);          // direction.y = (0, 1, 0)
-    st<float>(s + 0x54, 1.0f);          // direction.z = (0, 0, 1)
-
-    // Attributes at 0x58: bit 0 = IsConnected, bit 1 = IsInterpolated
-    st<uint32_t>(s + 0x58, 1);
+    st<int64_t>(s, delta_ns);
+    st<int64_t>(s + 8, int64_t(++g_sampling));
+    st<float>(s + 0x10, m.ax);
+    st<float>(s + 0x14, m.ay);
+    st<float>(s + 0x18, m.az);
+    st<float>(s + 0x1c, m.gx);
+    st<float>(s + 0x20, m.gy);
+    st<float>(s + 0x24, m.gz);
+    st<float>(s + 0x28, m.angle_x);
+    st<float>(s + 0x2c, m.angle_y);
+    st<float>(s + 0x30, m.angle_z);
+    for (int i = 0; i < 9; i++) {
+        st<float>(s + 0x34 + uint64_t(i) * 4, m.direction[i]);
+    }
+    // Attributes at 0x58: bit 0 = IsConnected
+    st<uint32_t>(s + 0x58, m.connected ? 1u : 0u);
 }
 
+// nn::hid::GetSixAxisSensorHandles(SixAxisSensorHandle* pOutValues, int count, const NpadIdType& id, NpadStyleSet style)
+// Returns int: number of handles written (1 for FullKey/Handheld/JoyLeft/JoyRight, 2 for JoyDual).
 void GetSixAxisSensorHandles(CPU& c) {
     uint64_t out = c.x[0];
-    int32_t count = int32_t(c.x[1]);
-    if (out && count > 0) {
-        for (int32_t i = 0; i < count; i++) {
-            st<uint32_t>(out + i * 4, uint32_t(i + 1));
-        }
+    int32_t max_count = int32_t(c.x[1]);
+    uint32_t id = c.x[2] ? ld<uint32_t>(c.x[2]) : 0;
+    uint32_t style = uint32_t(c.x[3]);
+    if (!out || max_count <= 0) {
+        c.x[0] = 0;
+        return;
     }
-    c.x[0] = 0;  // nn::Result: 0 is ResultSuccess
+    // Only player 1 (No1=0) or Handheld (0x20) has a sensor.
+    if (id != 0 && id != 0x20) {
+        c.x[0] = 0;
+        return;
+    }
+    int32_t num = (style == (1u << 2)) ? 2 : 1;  // JoyDual has 2 sensors (L+R), others have 1
+    if (num > max_count) num = max_count;
+    for (int32_t i = 0; i < num; i++) {
+        uint32_t handle = (style << 16) | ((id & 0xFFu) << 8) | uint32_t(i + 1);
+        st<uint32_t>(out + uint64_t(i) * 4, handle);
+    }
+    c.x[0] = uint64_t(num);
+}
+
+void StartSixAxisSensor(CPU& c) {
+    if (g_sixaxis_active_count.fetch_add(1) == 0) {
+        motion_set_active(true);
+    }
+    c.x[0] = 0;
+}
+
+void StopSixAxisSensor(CPU& c) {
+    int prev = g_sixaxis_active_count.fetch_sub(1);
+    if (prev <= 1) {
+        g_sixaxis_active_count.store(0);
+        motion_set_active(false);
+    }
+    c.x[0] = 0;
+}
+
+void ResetSixAxisSensorFusionParameters(CPU& c) {
+    motion_recenter();
+    c.x[0] = 0;
 }
 
 void GetSixAxisSensorState(CPU& c) {
@@ -423,6 +445,51 @@ void GetSixAxisSensorStates(CPU& c) {
 }
 
 }  // namespace
+
+#if !defined(__ANDROID__)
+namespace plat {
+namespace {
+std::mutex g_pc_motion_mu;
+motion::Processor g_pc_motion;
+bool g_pc_motion_inited = false;
+}  // namespace
+
+void motion_set_active(bool) {}
+
+void motion_recenter() {
+    std::lock_guard lk(g_pc_motion_mu);
+    g_pc_motion.recenter();
+}
+
+void read_motion(MotionState& m) {
+    std::lock_guard lk(g_pc_motion_mu);
+    if (!g_pc_motion_inited) {
+        auto cfg = motion::load_config_from_env();
+        cfg.source = motion::Source::Virtual;
+        g_pc_motion.set_config(cfg);
+        g_pc_motion_inited = true;
+    }
+    PadState p{};
+    read_pad(p);
+    motion::VirtualInput virt{};
+    virt.stick_x = float(p.rx) / float(kStickMax);
+    virt.stick_y = float(p.ry) / float(kStickMax);
+    if ((p.buttons & kStickL) && (p.buttons & kStickR)) g_pc_motion.recenter();
+    auto out = g_pc_motion.update({}, virt, monotonic_ns());
+    m.ax = out.accel_g.x;
+    m.ay = out.accel_g.y;
+    m.az = out.accel_g.z;
+    m.gx = out.angular_vel_rev.x;
+    m.gy = out.angular_vel_rev.y;
+    m.gz = out.angular_vel_rev.z;
+    m.angle_x = out.angle_rev.x;
+    m.angle_y = out.angle_rev.y;
+    m.angle_z = out.angle_rev.z;
+    std::memcpy(m.direction, out.direction.data(), sizeof(m.direction));
+    m.connected = out.connected;
+}
+}  // namespace plat
+#endif
 
 NX_HLE("_ZN2nn3hid14InitializeNpadEv", noop);
 NX_HLE("_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", noop);
@@ -459,14 +526,14 @@ NX_HLE("_ZN2nn3hid19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14Vi
 NX_HLE("_ZN2nn3hid23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE", GetActualVibrationValue);
 NX_HLE("_ZN2nn3hid15PermitVibrationEb", PermitVibration);
 NX_HLE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", GetSixAxisSensorHandles);
-NX_HLE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", noop);
+NX_HLE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", StartSixAxisSensor);
 NX_HLE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", GetSixAxisSensorStates);
 // SDK 13 (Persona 5 Royal)
 NX_HLE("_ZN2nn3hid21InitializeTouchScreenEv", noop);
 NX_HLE("_ZN2nn3hid19GetTouchScreenStateILm16EEEvPNS0_16TouchScreenStateIXT_EEE", GetTouchScreenState);
 NX_HLE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", GetSixAxisSensorState);
-NX_HLE("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", noop);
-NX_HLE("_ZN2nn3hid34ResetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleE", noop);
+NX_HLE("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", StopSixAxisSensor);
+NX_HLE("_ZN2nn3hid34ResetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleE", ResetSixAxisSensorFusionParameters);
 NX_HLE("_ZN2nn3hid28SetNpadJoyAssignmentModeDualERKj", noop);
 
 }  // namespace nx

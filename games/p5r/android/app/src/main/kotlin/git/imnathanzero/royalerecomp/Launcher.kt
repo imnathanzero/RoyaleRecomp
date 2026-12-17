@@ -11,6 +11,10 @@ import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -19,6 +23,7 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -191,7 +196,8 @@ class Launcher : ComponentActivity() {
         val defaultPick: Int,
         val isSwitch: Boolean = false,
         val switchOnValue: String? = null,
-        val subtitleEn: String? = null
+        val subtitleEn: String? = null,
+        val columnsPerRow: Int? = null
     ) {
         fun labels(): List<String> = labelsEn
         fun labelAt(idx: Int): String = labelsEn[idx]
@@ -311,6 +317,30 @@ class Launcher : ComponentActivity() {
             listOf("50", "75", "100", "125", "150", "200", "250"),
             listOf("50%", "75%", "100%", "125%", "150%", "200%", "250%"),
             2
+        ),
+        OptionDef(
+            "NX_MOTION_ENABLE", "Six-axis motion",
+            listOf("0", "1"), listOf("Off", "On"),
+            1, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Enable six-axis gyroscope and accelerometer input"
+        ),
+        OptionDef(
+            "NX_MOTION_SOURCE", "Motion input source",
+            listOf("0", "1", "2", "3"),
+            listOf(
+                "Auto\n(Controller → Device)",
+                "Device sensors\n(Gyro + Accel)",
+                "Bluetooth\nController gyro",
+                "Virtual\n(Stick / Touch drag)"
+            ),
+            0,
+            columnsPerRow = 2
+        ),
+        OptionDef(
+            "NX_MOTION_SENSITIVITY", "Motion sensitivity",
+            listOf("50", "75", "100", "125", "150", "200", "250"),
+            listOf("50%", "75%", "100%", "125%", "150%", "200%", "250%"),
+            2
         )
     )
 
@@ -338,6 +368,8 @@ class Launcher : ComponentActivity() {
     private var isScanningMods by mutableStateOf(false)
 
     private var busyMessage by mutableStateOf<String?>(null)
+    private var motionCalStatus by mutableStateOf("Place device still, then tap Calibrate (L3+R3 recenters in-game)")
+    private var calibratingMotion by mutableStateOf(false)
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
     private var snackbarMessage by mutableStateOf<String?>(null)
     private var showSaveImportDialog by mutableStateOf(false)
@@ -1189,6 +1221,32 @@ class Launcher : ComponentActivity() {
                             val itemEnabled = storageGranted && (key == "NX_GAMEPAD_LAYOUT" || touchOn)
                             item(key = key) { OptionCardItem(key, idx, g2.size, enabled = itemEnabled) }
                         }
+                        item { SectionSubheading("Six-axis motion") }
+                        val motionOn = optionMap["NX_MOTION_ENABLE"]?.isOn(picks["NX_MOTION_ENABLE"] ?: 1) ?: true
+                        val g3 = listOf(
+                            "NX_MOTION_ENABLE",
+                            "NX_MOTION_SOURCE",
+                            "NX_MOTION_SENSITIVITY"
+                        )
+                        g3.forEachIndexed { idx, key ->
+                            val itemEnabled = storageGranted && (key == "NX_MOTION_ENABLE" || motionOn)
+                            item(key = key) { OptionCardItem(key, idx, g3.size + 1, enabled = itemEnabled) }
+                        }
+                        item(key = "motion_calibrate") {
+                            ActionItemCard(
+                                title = "Calibrate & recenter gyro",
+                                subtitle = motionCalStatus,
+                                primaryLabel = if (calibratingMotion) "Calibrating..." else "Calibrate",
+                                primaryEnabled = storageGranted && motionOn && !calibratingMotion,
+                                onPrimaryClick = { calibrateMotionGyro() },
+                                secondaryLabel = "Reset",
+                                secondaryEnabled = storageGranted && motionOn && !calibratingMotion,
+                                onSecondaryClick = { resetMotionCalibration() },
+                                inlineActions = isWide,
+                                index = g3.size,
+                                count = g3.size + 1
+                            )
+                        }
                     }
                     3 -> {
                         if (!storageGranted) {
@@ -1393,6 +1451,7 @@ class Launcher : ComponentActivity() {
                 enabled = enabled,
                 index = index,
                 count = count,
+                columnsPerRow = def.columnsPerRow,
                 onSelect = { selected ->
                     picks[key] = selected
                     save()
@@ -1772,6 +1831,70 @@ class Launcher : ComponentActivity() {
             }
         }
         writeConfig(File(dataDir(), "config.txt"), config)
+    }
+
+    private fun calibrateMotionGyro() {
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        if (sm == null || gyro == null) {
+            motionCalStatus = "No device gyroscope found — virtual stick/touch fallback will be used"
+            return
+        }
+        calibratingMotion = true
+        motionCalStatus = "Hold device completely still..."
+        val rot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.rotation ?: Surface.ROTATION_90
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_90
+        }
+        var sumX = 0.0
+        var sumY = 0.0
+        var sumZ = 0.0
+        var count = 0
+        val targetSamples = 40
+        lateinit var listener: SensorEventListener
+        listener = object : SensorEventListener {
+            override fun onSensorChanged(ev: SensorEvent) {
+                if (ev.values.size < 3) return
+                val ax = ev.values[0].toDouble()
+                val ay = ev.values[1].toDouble()
+                val az = ev.values[2].toDouble()
+                val sx: Double
+                val sy: Double
+                when (rot and 3) {
+                    Surface.ROTATION_90 -> { sx = -ay; sy = ax }
+                    Surface.ROTATION_180 -> { sx = -ax; sy = -ay }
+                    Surface.ROTATION_270 -> { sx = ay; sy = -ax }
+                    else -> { sx = ax; sy = ay }
+                }
+                sumX += sx
+                sumY += -az
+                sumZ += sy
+                count++
+                if (count >= targetSamples) {
+                    sm.unregisterListener(listener)
+                    val bx = sumX / count
+                    val by = sumY / count
+                    val bz = sumZ / count
+                    val bias = String.format(java.util.Locale.US, "%.5f,%.5f,%.5f", bx, by, bz)
+                    runOnUiThread {
+                        config["NX_MOTION_BIAS"] = bias
+                        save()
+                        calibratingMotion = false
+                        motionCalStatus = "Calibrated (bias $bias) — L3+R3 recenters in-game"
+                    }
+                }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        sm.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    private fun resetMotionCalibration() {
+        config.remove("NX_MOTION_BIAS")
+        save()
+        motionCalStatus = "Calibration reset — L3+R3 recenters in-game"
     }
 
     private fun driverDir(): File = File(filesDir, "gpu_driver").apply { if (!exists()) mkdirs() }

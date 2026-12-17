@@ -294,8 +294,13 @@ int32_t on_input(android_app*, AInputEvent* e) {
             int32_t id = AMotionEvent_getPointerId(e, k);
             for (auto& t : g_touches)
                 if (t.id == id) {
-                    t.x = AMotionEvent_getX(e, k);
-                    t.y = AMotionEvent_getY(e, k);
+                    float nx_x = AMotionEvent_getX(e, k);
+                    float nx_y = AMotionEvent_getY(e, k);
+                    if (t.stick == kRightStick && g_w > 1.0f && g_h > 1.0f) {
+                        motion_add_touch_drag((nx_x - t.x) / g_w, (nx_y - t.y) / g_h);
+                    }
+                    t.x = nx_x;
+                    t.y = nx_y;
                     if (t.stick == kNoStick) {
                         t.button = drawn ? touch_hit(t.x / g_w, t.y / g_h, g_w / g_h) : touch_button(t.x, t.y);
                     }

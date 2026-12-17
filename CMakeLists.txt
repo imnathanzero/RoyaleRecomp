@@ -55,6 +55,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(modloader_test tests/modloader_test.cpp runtime/src/modloader.cpp)
     target_include_directories(modloader_test PRIVATE runtime/src)
     add_test(NAME modloader COMMAND modloader_test)
+    add_executable(motion_test tests/motion_test.cpp runtime/src/motion.cpp)
+    target_include_directories(motion_test PRIVATE runtime/src)
+    add_test(NAME motion COMMAND motion_test)
     add_executable(shader_cache_test tests/shader_cache_test.cpp runtime/src/nvn/nvn_shaders.cpp
                    runtime/src/nvn/nvn_spirv_reflect.cpp)
     target_compile_definitions(shader_cache_test PRIVATE NX_SHADERS_STANDALONE)
@@ -129,6 +132,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_ro.cpp
     runtime/src/hle_vi.cpp
     runtime/src/hle_hid.cpp
+    runtime/src/motion.cpp
     runtime/src/hle_net.cpp
     runtime/src/hle_audio.cpp
     runtime/src/hle_pl.cpp
@@ -222,7 +226,8 @@ if(ANDROID)
     # NativeActivity app: lib<game>.so, entry android_main (android_native_app_glue).
     set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
     add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp
-        runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp runtime/src/memguard_android.cpp
+        runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp
+        runtime/src/platform_android_motion.cpp runtime/src/memguard_android.cpp
         "${GLUE}/android_native_app_glue.c")
     target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_IMPORTER_DIR}" "${NX_GAME_DIR}" "${NX_VULKAN_SDK}/Include" "${NX_VULKAN_SDK}/include" "${GLUE}")
     # Our ANativeActivity_onCreate (platform_android.cpp) runs first, on the UI thread, then calls the glue's.

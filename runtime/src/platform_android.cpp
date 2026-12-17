@@ -855,14 +855,17 @@ void on_cmd(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
             audio_pause(true);
+            motion_pause(true);
             nx::nvn::pipeline_cache_save();
             break;
         case APP_CMD_STOP:
         case APP_CMD_DESTROY:
+            motion_pause(true);
             nx::nvn::pipeline_cache_save();
             break;
         case APP_CMD_RESUME:
             audio_pause(false);
+            motion_pause(false);
             break;
     }
 }
@@ -1225,7 +1228,10 @@ void rumble_thread(void*) {
 
 }  // namespace
 
-void nx::plat::note_controller(int32_t device_id) { g_controller.store(device_id, std::memory_order_relaxed); }
+void nx::plat::note_controller(int32_t device_id) {
+    g_controller.store(device_id, std::memory_order_relaxed);
+    motion_note_controller(device_id);
+}
 
 void nx::plat::rumble(float strength) {
     if (rumble_percent() == 0) return;

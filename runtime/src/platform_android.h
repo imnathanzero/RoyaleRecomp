@@ -13,5 +13,9 @@ int32_t on_input(android_app*, AInputEvent* e);    // platform_android_input.cpp
 // platform_android.cpp: the input device the player's buttons and sticks came from (rumble goes to its motors when it
 // is an external controller that has some).
 void note_controller(int32_t device_id);
+// platform_android_motion.cpp: sensor lifecycle, external BT controller sensors, and touch virtual gyro.
+void motion_pause(bool paused);
+void motion_note_controller(int32_t device_id);
+void motion_add_touch_drag(float dx_norm, float dy_norm);
 
 }  // namespace nx::plat

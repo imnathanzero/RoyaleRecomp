@@ -2,7 +2,7 @@ package git.imnathanzero.royalerecomp
 
 /**
  * JNI bridge to libp5rimport.so (games/p5r/import/p5r_import_jni.cpp),
- * loaded only inside ImportActivity's isolated ":import" process.
+ * loaded primarily inside ImportService's isolated ":import" process.
  */
 object Importer {
     init {

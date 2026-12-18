@@ -16,66 +16,88 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.system.Os
-import android.view.Gravity
+import android.util.Log
 import android.view.KeyEvent
 import android.view.PixelCopy
+import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.Gamepad
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Opacity
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,14 +108,33 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -113,7 +154,7 @@ import kotlin.math.roundToInt
 
 /**
  * Isolated ":game" process NativeActivity hosting libp5r.so and the docked
- * Material 3 Expressive in-game slide-out sidebar overlay.
+ * Material 3 Expressive in-game slide-out sidebar inside an immersive ComposeView overlay.
  */
 class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
     companion object {
@@ -148,6 +189,11 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private var menuDialog: Dialog? = null
     private var menuComposeView: ComposeView? = null
     private var backCallback: OnBackInvokedCallback? = null
+    private val dismissDialogRunnable = Runnable {
+        if (!menuOpen && !showExitConfirm) {
+            menuDialog?.takeIf { it.isShowing }?.dismiss()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         savedStateController.performRestore(savedInstanceState)
@@ -155,6 +201,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         loadInitialSidebarState()
         super.onCreate(savedInstanceState)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        applyImmersiveBars(window)
 
         val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@GameActivity)
@@ -184,6 +238,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                 w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 w.addFlags(
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -194,12 +249,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                 }
             }
             setOnCancelListener {
-                if (showExitConfirm) {
-                    showExitConfirm = false
-                } else {
-                    menuOpen = false
-                }
-                syncDialogAndPause()
+                if (showExitConfirm) showExitConfirm = false else closeMenuSmoothly()
             }
             setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
@@ -230,8 +280,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     override fun onResume() {
         super.onResume()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        applyImmersiveBars(window)
         refreshBattery()
         syncPauseState()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveBars(window)
     }
 
     override fun onPause() {
@@ -245,6 +301,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(dismissDialogRunnable)
         menuDialog?.dismiss()
         menuDialog = null
         menuComposeView = null
@@ -258,19 +315,27 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         super.onDestroy()
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                handleBackToggle()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_CONTROLS_EDITOR) {
             editingControls = false
             if (resultCode == RESULT_OK) {
-                try {
-                    GameBridge.nativeReloadTouchLayout()
-                } catch (_: UnsatisfiedLinkError) {
-                }
+                runBridge("reloadTouchLayout") { GameBridge.nativeReloadTouchLayout() }
                 Toast.makeText(this, "Touch layout updated", Toast.LENGTH_SHORT).show()
             }
-            syncDialogAndPause()
+            applyImmersiveBars(window)
+            syncPauseState()
         }
     }
 
@@ -281,33 +346,75 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
     }
 
+    private fun applyImmersiveBars(w: Window?) {
+        if (w == null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            w.insetsController?.let { ctrl ->
+                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.hide(WindowInsets.Type.systemBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            w.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
+        }
+    }
+
+    private fun showMenuSmoothly() {
+        mainHandler.removeCallbacks(dismissDialogRunnable)
+        refreshBattery()
+        val d = menuDialog
+        if (d != null && !d.isShowing && !isFinishing && !isDestroyed) {
+            // Add FLAG_NOT_FOCUSABLE before show() so WindowManager never flashes system bars
+            d.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            d.show()
+            applyImmersiveBars(d.window)
+            d.window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        }
+        mainHandler.post {
+            menuOpen = true
+            syncPauseState()
+        }
+    }
+
+    private fun closeMenuSmoothly() {
+        menuOpen = false
+        syncPauseState()
+        mainHandler.removeCallbacks(dismissDialogRunnable)
+        mainHandler.postDelayed(dismissDialogRunnable, 260)
+    }
+
     private fun handleBackToggle() {
         if (showExitConfirm) {
             showExitConfirm = false
+            syncPauseState()
+            if (!menuOpen) {
+                mainHandler.postDelayed(dismissDialogRunnable, 260)
+            }
+        } else if (menuOpen) {
+            closeMenuSmoothly()
         } else {
-            menuOpen = !menuOpen
-            if (menuOpen) refreshBattery()
+            showMenuSmoothly()
         }
-        syncDialogAndPause()
+    }
+
+    private fun runBridge(op: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            Log.e("p5r", "GameBridge.$op failed", t)
+        }
     }
 
     private fun syncPauseState() {
-        syncDialogAndPause()
-    }
-
-    private fun syncDialogAndPause() {
-        val showDialog = menuOpen || showExitConfirm
-        val d = menuDialog
-        if (d != null) {
-            if (showDialog && !d.isShowing && !isFinishing && !isDestroyed) {
-                d.show()
-            } else if (!showDialog && d.isShowing) {
-                d.dismiss()
-            }
-        }
-        try {
+        runBridge("setPaused") {
             GameBridge.nativeSetPaused(menuOpen || showExitConfirm || editingControls)
-        } catch (_: UnsatisfiedLinkError) {
         }
     }
 
@@ -365,8 +472,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     }
 
     private fun captureScreenshotAfterHide() {
-        menuOpen = false
-        syncPauseState()
+        closeMenuSmoothly()
         mainHandler.postDelayed({
             val decor = window?.decorView ?: return@postDelayed
             if (decor.width <= 0 || decor.height <= 0) return@postDelayed
@@ -386,7 +492,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                     Toast.makeText(this@GameActivity, "Screenshot failed ($result)", Toast.LENGTH_SHORT).show()
                 }
             }, mainHandler)
-        }, 260)
+        }, 280)
     }
 
     private fun saveBitmapToPictures(bmp: Bitmap): Boolean = try {
@@ -416,27 +522,58 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private fun exitToLauncher() {
         showExitConfirm = false
         menuOpen = false
-        try {
-            GameBridge.nativePrepareExit()
-        } catch (_: UnsatisfiedLinkError) {
-        }
+        runBridge("prepareExit") { GameBridge.nativePrepareExit() }
         finish()
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun GameOverlay() {
         val ext = LocalP5rColors.current
         val version = remember { appVersionName() }
+        val scrollState = rememberScrollState()
+        val haptic = LocalHapticFeedback.current
+        val density = LocalDensity.current
+        val layoutDir = LocalLayoutDirection.current
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+        val startCutoutDp = with(density) {
+            ComposeWindowInsets.displayCutout.getLeft(this, layoutDir).toDp()
+        }
+        val baseContentWidth = (screenWidthDp * 0.39f).coerceIn(330.dp, 350.dp).coerceAtMost(screenWidthDp * 0.44f)
+        val totalDrawerWidth = (baseContentWidth + startCutoutDp).coerceAtMost(screenWidthDp * 0.48f)
+        var drawerWidthPx by remember { mutableFloatStateOf(0f) }
+        var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+        var isDragging by remember { mutableStateOf(false) }
+
+        val animatedDragOffset by animateFloatAsState(
+            targetValue = dragOffsetPx,
+            animationSpec = if (isDragging) {
+                spring(stiffness = Spring.StiffnessHigh)
+            } else {
+                spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+            },
+            label = "drawer_drag_offset"
+        )
+
+        LaunchedEffect(menuOpen) {
+            if (menuOpen) dragOffsetPx = 0f
+        }
 
         LaunchedEffect(menuOpen, showExitConfirm, editingControls) {
             syncPauseState()
         }
 
+        LaunchedEffect(menuOpen, fpsMeterOn) {
+            runBridge("setFpsOverlay") {
+                GameBridge.nativeSetFpsOverlay(fpsMeterOn && !menuOpen)
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(
                 visible = menuOpen,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(160))
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(220))
             ) {
                 Box(
                     modifier = Modifier
@@ -445,259 +582,585 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) {
-                            menuOpen = false
-                            syncPauseState()
-                        }
+                        ) { closeMenuSmoothly() }
                 )
             }
 
             AnimatedVisibility(
                 visible = menuOpen,
-                enter = slideInHorizontally(tween(220)) { -it } + fadeIn(tween(180)),
-                exit = slideOutHorizontally(tween(180)) { -it } + fadeOut(tween(140)),
+                enter = slideInHorizontally(
+                    animationSpec = spring(
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    initialOffsetX = { -it }
+                ),
+                exit = slideOutHorizontally(
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    targetOffsetX = { -it }
+                ),
                 modifier = Modifier.align(Alignment.CenterStart)
             ) {
                 Surface(
                     shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = Color(0xFF111415).copy(alpha = 0.98f),
                     modifier = Modifier
                         .fillMaxHeight()
-                        .fillMaxWidth(0.37f)
-                        .widthIn(min = 300.dp, max = 360.dp)
+                        .width(totalDrawerWidth)
+                        .onSizeChanged { drawerWidthPx = it.width.toFloat() }
+                        .offset { IntOffset(animatedDragOffset.roundToInt(), 0) }
+                        .pointerInput(menuOpen) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { isDragging = true },
+                                onDragEnd = {
+                                    isDragging = false
+                                    if (drawerWidthPx > 0f && -dragOffsetPx > drawerWidthPx * 0.30f) {
+                                        closeMenuSmoothly()
+                                    } else {
+                                        dragOffsetPx = 0f
+                                    }
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    dragOffsetPx = 0f
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtMost(0f)
+                                }
+                            )
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {}
+                        .drawWithContent {
+                            drawContent()
+                            val strokeW = 1.dp.toPx()
+                            val half = strokeW / 2f
+                            val r = 24.dp.toPx().coerceAtMost(size.height / 2f)
+                            val w = size.width - half
+                            val h = size.height - half
+                            val trailingBorder = Path().apply {
+                                moveTo((w - r).coerceAtLeast(0f), half)
+                                quadraticTo(w, half, w, (half + r).coerceAtMost(h))
+                                lineTo(w, (h - r).coerceAtLeast(half))
+                                quadraticTo(w, h, (w - r).coerceAtLeast(0f), h)
+                            }
+                            drawPath(
+                                path = trailingBorder,
+                                color = Color.White.copy(alpha = 0.08f),
+                                style = Stroke(width = strokeW)
+                            )
+                        }
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .displayCutoutPadding()
-                            .safeDrawingPadding()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .windowInsetsPadding(
+                                ComposeWindowInsets.displayCutout.only(
+                                    WindowInsetsSides.Start + WindowInsetsSides.Vertical
+                                )
+                            )
+                            .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
                     ) {
-                        Text(
-                            text = "Persona 5 Royal",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { heading() }
-                        )
-                        Text(
-                            text = "In-Game Menu · Battery $batteryPct% · v$version",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        // Sticky header pinned above scrollable settings
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 15.dp, vertical = 12.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    menuOpen = false
-                                    syncPauseState()
-                                },
-                                shape = ActionButtonShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ext.heroFabBg,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Resume", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { showExitConfirm = true },
-                                shape = ActionButtonShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Exit", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                            }
-                        }
-
-                        SectionHeader("Display & performance", topPadding = 16.dp, bottomPadding = 6.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            SegmentedSwitchRow(
-                                icon = Icons.Outlined.Speed,
-                                title = "FPS meter",
-                                checked = fpsMeterOn,
-                                index = 0,
-                                count = 3,
-                                onCheckedChange = { on ->
-                                    fpsMeterOn = on
-                                    try { GameBridge.nativeSetFpsOverlay(on) } catch (_: UnsatisfiedLinkError) {}
-                                    persistConfigKey("NX_SHOW_FPS", if (on) "1" else "0")
-                                }
-                            )
-                            SegmentedSwitchRow(
-                                icon = Icons.Outlined.AutoAwesome,
-                                title = "Super resolution (FSR 1.0)",
-                                checked = fsrOn,
-                                index = 1,
-                                count = 3,
-                                onCheckedChange = { on ->
-                                    fsrOn = on
-                                    try { GameBridge.nativeSetFsr(on) } catch (_: UnsatisfiedLinkError) {}
-                                    persistConfigKey("NX_FSR", if (on) "1" else "0")
-                                }
-                            )
-                            SegmentedSwitchRow(
-                                icon = Icons.Outlined.WbSunny,
-                                title = "Post-processing (bloom)",
-                                checked = bloomOn,
-                                index = 2,
-                                count = 3,
-                                onCheckedChange = { on ->
-                                    bloomOn = on
-                                    try { GameBridge.nativeSetBloomDisabled(!on) } catch (_: UnsatisfiedLinkError) {}
-                                    persistConfigKey("NX_DISABLE_BLOOM", if (on) "0" else "1")
-                                }
-                            )
-                        }
-
-                        SectionHeader("Controls & motion", topPadding = 16.dp, bottomPadding = 6.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            SegmentedSwitchRow(
-                                icon = Icons.Outlined.Gamepad,
-                                title = "On-screen controls",
-                                checked = touchShowOn,
-                                index = 0,
-                                count = 4,
-                                onCheckedChange = { on ->
-                                    touchShowOn = on
-                                    try { GameBridge.nativeSetTouchEnabled(on) } catch (_: UnsatisfiedLinkError) {}
-                                    persistConfigKey("NX_TOUCH_SHOW", if (on) "1" else "0")
-                                }
-                            )
-                            Surface(
-                                shape = segmentedCardShape(1, 4),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
+                                Text(
+                                    text = "Persona 5 Royal",
+                                    fontSize = 18.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .weight(1f)
+                                        .semantics { heading() }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.BatteryStd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = "$batteryPct%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = { closeMenuSmoothly() },
+                                    shape = ActionButtonShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ext.heroFabBg,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Resume", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showExitConfirm = true },
+                                    shape = ActionButtonShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Exit", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = Color.White.copy(alpha = 0.08f)
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    val fadePx = 14.dp.toPx().coerceAtMost(size.height * 0.15f)
+                                    if (fadePx > 0f && size.height > fadePx * 2f) {
+                                        if (scrollState.canScrollBackward) {
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(Color.Transparent, Color.Black),
+                                                    startY = 0f,
+                                                    endY = fadePx
+                                                ),
+                                                topLeft = Offset.Zero,
+                                                size = size.copy(height = fadePx),
+                                                blendMode = BlendMode.DstIn
+                                            )
+                                        }
+                                        if (scrollState.canScrollForward) {
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(Color.Black, Color.Transparent),
+                                                    startY = size.height - fadePx,
+                                                    endY = size.height
+                                                ),
+                                                topLeft = Offset(0f, size.height - fadePx),
+                                                size = size.copy(height = fadePx),
+                                                blendMode = BlendMode.DstIn
+                                            )
+                                        }
+                                    }
+                                }
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 15.dp)
+                                .padding(top = 12.dp, bottom = 22.dp)
+                        ) {
+                            SectionHeader("Display & performance", topPadding = 0.dp, bottomPadding = 6.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                SegmentedSwitchRow(
+                                    icon = Icons.Outlined.Speed,
+                                    title = "FPS meter",
+                                    checked = fpsMeterOn,
+                                    index = 0,
+                                    count = 3,
+                                    minHeight = 48.dp,
+                                    verticalPadding = 8.dp,
+                                    horizontalPadding = 14.dp,
+                                    switchScale = 0.85f,
+                                    onCheckedChange = { on ->
+                                        fpsMeterOn = on
+                                        runBridge("setFpsOverlay") { GameBridge.nativeSetFpsOverlay(on && !menuOpen) }
+                                        persistConfigKey("NX_SHOW_FPS", if (on) "1" else "0")
+                                    }
+                                )
+                                SegmentedSwitchRow(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = "FSR 1.0",
+                                    checked = fsrOn,
+                                    index = 1,
+                                    count = 3,
+                                    minHeight = 48.dp,
+                                    verticalPadding = 8.dp,
+                                    horizontalPadding = 14.dp,
+                                    switchScale = 0.85f,
+                                    onCheckedChange = { on ->
+                                        fsrOn = on
+                                        runBridge("setFsr") { GameBridge.nativeSetFsr(on) }
+                                        persistConfigKey("NX_FSR", if (on) "1" else "0")
+                                    }
+                                )
+                                SegmentedSwitchRow(
+                                    icon = Icons.Outlined.WbSunny,
+                                    title = "Bloom",
+                                    checked = bloomOn,
+                                    index = 2,
+                                    count = 3,
+                                    minHeight = 48.dp,
+                                    verticalPadding = 8.dp,
+                                    horizontalPadding = 14.dp,
+                                    switchScale = 0.85f,
+                                    onCheckedChange = { on ->
+                                        bloomOn = on
+                                        runBridge("setBloomDisabled") { GameBridge.nativeSetBloomDisabled(!on) }
+                                        persistConfigKey("NX_DISABLE_BLOOM", if (on) "0" else "1")
+                                    }
+                                )
+                            }
+
+                            SectionHeader("Controls & motion", topPadding = 16.dp, bottomPadding = 6.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                SegmentedSwitchRow(
+                                    icon = Icons.Outlined.Gamepad,
+                                    title = "On-screen controls",
+                                    checked = touchShowOn,
+                                    index = 0,
+                                    count = if (touchShowOn) 3 else 1,
+                                    minHeight = 48.dp,
+                                    verticalPadding = 8.dp,
+                                    horizontalPadding = 14.dp,
+                                    switchScale = 0.85f,
+                                    onCheckedChange = { on ->
+                                        touchShowOn = on
+                                        runBridge("setTouchEnabled") { GameBridge.nativeSetTouchEnabled(on) }
+                                        persistConfigKey("NX_TOUCH_SHOW", if (on) "1" else "0")
+                                    }
+                                )
+                                AnimatedVisibility(
+                                    visible = touchShowOn,
+                                    enter = expandVertically(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    ) + fadeIn(tween(150)),
+                                    exit = shrinkVertically(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    ) + fadeOut(tween(120))
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Surface(
+                                            shape = segmentedCardShape(1, 3),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            val sliderInteraction = remember { MutableInteractionSource() }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Opacity,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                                Spacer(Modifier.width(12.dp))
+                                                Text(
+                                                    text = "Opacity",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                val primaryColor = MaterialTheme.colorScheme.primary
+                                                val trackBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                                val fraction = ((touchOpacity - 10f) / 90f).coerceIn(0f, 1f)
+                                                BoxWithConstraints(
+                                                    contentAlignment = Alignment.CenterStart,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(28.dp)
+                                                        .pointerInput(Unit) {
+                                                            detectTapGestures(
+                                                                onPress = { offset ->
+                                                                    val press = PressInteraction.Press(offset)
+                                                                    sliderInteraction.emit(press)
+                                                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                                                    val next = (10f + (offset.x / w).coerceIn(0f, 1f) * 90f)
+                                                                    touchOpacity = next
+                                                                    runBridge("setTouchOpacity") {
+                                                                        GameBridge.nativeSetTouchOpacity(next.roundToInt())
+                                                                    }
+                                                                    tryAwaitRelease()
+                                                                    sliderInteraction.emit(PressInteraction.Release(press))
+                                                                    persistConfigKey(
+                                                                        "NX_TOUCH_OPACITY",
+                                                                        touchOpacity.roundToInt().toString()
+                                                                    )
+                                                                }
+                                                            )
+                                                        }
+                                                        .pointerInput(Unit) {
+                                                            detectHorizontalDragGestures(
+                                                                onDragEnd = {
+                                                                    persistConfigKey(
+                                                                        "NX_TOUCH_OPACITY",
+                                                                        touchOpacity.roundToInt().toString()
+                                                                    )
+                                                                },
+                                                                onDragCancel = {
+                                                                    persistConfigKey(
+                                                                        "NX_TOUCH_OPACITY",
+                                                                        touchOpacity.roundToInt().toString()
+                                                                    )
+                                                                },
+                                                                onHorizontalDrag = { change, _ ->
+                                                                    change.consume()
+                                                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                                                    val next = (10f + (change.position.x / w).coerceIn(0f, 1f) * 90f)
+                                                                    touchOpacity = next
+                                                                    runBridge("setTouchOpacity") {
+                                                                        GameBridge.nativeSetTouchOpacity(next.roundToInt())
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                ) {
+                                                    val thumbSize = 14.dp
+                                                    val travel = (maxWidth - thumbSize).coerceAtLeast(0.dp)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(4.dp)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(trackBg)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth(fraction)
+                                                                .height(4.dp)
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .background(primaryColor)
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .offset(x = travel * fraction)
+                                                            .size(thumbSize)
+                                                            .shadow(2.dp, CircleShape)
+                                                            .indication(
+                                                                interactionSource = sliderInteraction,
+                                                                indication = ripple(bounded = false, radius = 14.dp)
+                                                            )
+                                                            .background(primaryColor, CircleShape)
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = "${touchOpacity.roundToInt()}%",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        SegmentedActionRow(
+                                            icon = Icons.Outlined.OpenWith,
+                                            title = "Edit control layout",
+                                            showChevron = true,
+                                            onRowClick = {
+                                                menuOpen = false
+                                                editingControls = true
+                                                syncPauseState()
+                                                @Suppress("DEPRECATION")
+                                                startActivityForResult(
+                                                    Intent(this@GameActivity, ControlsEditor::class.java),
+                                                    REQ_CONTROLS_EDITOR
+                                                )
+                                            },
+                                            index = 2,
+                                            count = 3,
+                                            minHeight = 48.dp,
+                                            verticalPadding = 8.dp,
+                                            horizontalPadding = 14.dp
+                                        )
+                                    }
+                                }
+                            }
+
+                            SectionHeader("Quick tools", topPadding = 16.dp, bottomPadding = 6.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val tileShape = RoundedCornerShape(14.dp)
+                                Surface(
+                                    shape = tileShape,
+                                    color = if (audioMuted) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = if (audioMuted) {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(tileShape)
+                                        .clickable {
+                                            val next = !audioMuted
+                                            audioMuted = next
+                                            runBridge("setMuted") { GameBridge.nativeSetMuted(next) }
+                                        }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Opacity,
+                                            imageVector = if (audioMuted) {
+                                                Icons.AutoMirrored.Outlined.VolumeOff
+                                            } else {
+                                                Icons.AutoMirrored.Outlined.VolumeUp
+                                            },
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp)
+                                            tint = if (audioMuted) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(Modifier.width(14.dp))
+                                        Spacer(Modifier.width(5.dp))
                                         Text(
-                                            text = "Button opacity",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "${touchOpacity.roundToInt()}%",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = "Mute",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (audioMuted) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
-                                    Slider(
-                                        value = touchOpacity,
-                                        onValueChange = { v ->
-                                            touchOpacity = v
-                                            try {
-                                                GameBridge.nativeSetTouchOpacity(v.roundToInt())
-                                            } catch (_: UnsatisfiedLinkError) {
-                                            }
-                                        },
-                                        onValueChangeFinished = {
-                                            persistConfigKey("NX_TOUCH_OPACITY", touchOpacity.roundToInt().toString())
-                                        },
-                                        valueRange = 10f..100f,
-                                        enabled = touchShowOn,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                }
+                                Surface(
+                                    shape = tileShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(tileShape)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            runBridge("recenterGyro") { GameBridge.nativeRecenterGyro() }
+                                            Toast.makeText(
+                                                this@GameActivity,
+                                                "Gyro recentered",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MyLocation,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "Recenter",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = tileShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(tileShape)
+                                        .clickable { captureScreenshotAfterHide() }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PhotoCamera,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "Capture",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
-                            SegmentedActionRow(
-                                icon = Icons.Outlined.OpenWith,
-                                title = "Edit control layout",
-                                showChevron = true,
-                                enabled = touchShowOn,
-                                onRowClick = {
-                                    menuOpen = false
-                                    editingControls = true
-                                    syncPauseState()
-                                    @Suppress("DEPRECATION")
-                                    startActivityForResult(
-                                        Intent(this@GameActivity, ControlsEditor::class.java),
-                                        REQ_CONTROLS_EDITOR
-                                    )
-                                },
-                                index = 2,
-                                count = 4
-                            )
-                            SegmentedActionRow(
-                                icon = Icons.Outlined.MyLocation,
-                                title = "Recenter gyro",
-                                showChevron = true,
-                                onRowClick = {
-                                    try { GameBridge.nativeRecenterGyro() } catch (_: UnsatisfiedLinkError) {}
-                                    Toast.makeText(this@GameActivity, "Gyro recentered", Toast.LENGTH_SHORT).show()
-                                },
-                                index = 3,
-                                count = 4
-                            )
-                        }
-
-                        SectionHeader("Tools", topPadding = 16.dp, bottomPadding = 6.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            SegmentedSwitchRow(
-                                icon = Icons.Outlined.VolumeOff,
-                                title = "Mute audio",
-                                checked = audioMuted,
-                                index = 0,
-                                count = 2,
-                                onCheckedChange = { m ->
-                                    audioMuted = m
-                                    try { GameBridge.nativeSetMuted(m) } catch (_: UnsatisfiedLinkError) {}
-                                }
-                            )
-                            SegmentedActionRow(
-                                icon = Icons.Outlined.PhotoCamera,
-                                title = "Screenshot",
-                                showChevron = true,
-                                onRowClick = { captureScreenshotAfterHide() },
-                                index = 1,
-                                count = 2
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "RoyaleRecomp · v$version",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
                             )
                         }
                     }

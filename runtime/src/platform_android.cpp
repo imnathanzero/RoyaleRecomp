@@ -1029,39 +1029,89 @@ extern "C" JNIEXPORT jlong JNICALL Java_io_github_belmantegu_wonderrecomp_GameAc
 
 // Live in-game sidebar hooks (git.imnathanzero.royalerecomp.GameBridge).
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFpsOverlay(JNIEnv*, jclass, jboolean on) {
-    nx::plat::set_fps_overlay(on == JNI_TRUE);
+    bool prev = nx::plat::fps_overlay();
+    bool next = (on == JNI_TRUE);
+    nx::plat::set_fps_overlay(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetFpsOverlay(%p): %d -> %d",
+                        &nx::plat::g_fps_overlay_state, prev ? 1 : 0, next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFsr(JNIEnv*, jclass, jboolean on) {
-    nx::plat::set_fsr_enabled(on == JNI_TRUE);
+    bool prev = nx::plat::fsr_enabled();
+    bool next = (on == JNI_TRUE);
+    nx::plat::set_fsr_enabled(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetFsr(%p): %d -> %d",
+                        &nx::plat::g_fsr_state, prev ? 1 : 0, next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetBloomDisabled(JNIEnv*, jclass, jboolean off) {
-    nx::plat::set_bloom_disabled(off == JNI_TRUE);
+    bool prev = nx::plat::bloom_disabled();
+    bool next = (off == JNI_TRUE);
+    nx::plat::set_bloom_disabled(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetBloomDisabled(%p): %d -> %d",
+                        &nx::plat::g_bloom_disabled_state, prev ? 1 : 0, next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchEnabled(JNIEnv*, jclass, jboolean on) {
-    nx::plat::set_touch_enabled_live(on == JNI_TRUE);
+    bool next = (on == JNI_TRUE);
+    nx::plat::set_touch_enabled_live(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetTouchEnabled: %d", next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchOpacity(JNIEnv*, jclass, jint pct) {
     nx::plat::set_touch_opacity_live(int(pct));
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetTouchOpacity: %d", int(pct));
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeReloadTouchLayout(JNIEnv*, jclass) {
     nx::plat::reload_touch_layout();
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeReloadTouchLayout");
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeRecenterGyro(JNIEnv*, jclass) {
     nx::plat::motion_recenter();
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeRecenterGyro");
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetMuted(JNIEnv*, jclass, jboolean muted) {
-    nx::plat::audio_set_muted(muted == JNI_TRUE);
+    bool next = (muted == JNI_TRUE);
+    nx::plat::audio_set_muted(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetMuted: %d", next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
-    nx::plat::set_game_paused(paused == JNI_TRUE);
+    bool next = (paused == JNI_TRUE);
+    nx::plat::set_game_paused(next);
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetPaused(%p): %d",
+                        &nx::plat::g_menu_paused, next ? 1 : 0);
 }
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit(JNIEnv*, jclass) {
     nx::plat::set_game_paused(false);
     nx::nvn::pipeline_cache_save();
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativePrepareExit");
+}
+
+static void register_game_bridge(JNIEnv* env) {
+    if (!env) return;
+    jclass cls = env->FindClass("git/imnathanzero/royalerecomp/GameBridge");
+    if (!cls || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        __android_log_print(ANDROID_LOG_WARN, "p5r", "RegisterNatives: GameBridge class not found");
+        return;
+    }
+    static const JNINativeMethod methods[] = {
+        {"nativeSetFpsOverlay", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFpsOverlay)},
+        {"nativeSetFsr", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFsr)},
+        {"nativeSetBloomDisabled", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetBloomDisabled)},
+        {"nativeSetTouchEnabled", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchEnabled)},
+        {"nativeSetTouchOpacity", "(I)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchOpacity)},
+        {"nativeReloadTouchLayout", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeReloadTouchLayout)},
+        {"nativeRecenterGyro", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeRecenterGyro)},
+        {"nativeSetMuted", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetMuted)},
+        {"nativeSetPaused", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused)},
+        {"nativePrepareExit", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit)},
+    };
+    jint rc = env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0]));
+    env->DeleteLocalRef(cls);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    __android_log_print(ANDROID_LOG_INFO, "p5r", "RegisterNatives(GameBridge) rc=%d", int(rc));
 }
 
 extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity, void* saved, size_t size) {
     g_activity = activity;
+    register_game_bridge(activity->env);
     if (activity->internalDataPath) nx::plat::g_internal_dir = activity->internalDataPath;
     if (g_ui_pipe[0] < 0 && pipe2(g_ui_pipe, O_NONBLOCK | O_CLOEXEC) == 0)
         ALooper_addFd(ALooper_forThread(), g_ui_pipe[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, on_ui_request, nullptr);

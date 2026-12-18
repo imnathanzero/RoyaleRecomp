@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -159,12 +160,14 @@ fun StatusPill(
 fun ExpressiveSwitch(
     checked: Boolean,
     enabled: Boolean = true,
+    scale: Float = 1f,
     onCheckedChange: ((Boolean) -> Unit)? = null
 ) {
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         enabled = enabled,
+        modifier = if (scale == 1f) Modifier else Modifier.scale(scale),
         thumbContent = {
             Icon(
                 imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
@@ -184,6 +187,10 @@ fun SegmentedSwitchRow(
     enabled: Boolean = true,
     index: Int,
     count: Int,
+    minHeight: Dp = 64.dp,
+    verticalPadding: Dp = 12.dp,
+    horizontalPadding: Dp = 16.dp,
+    switchScale: Float = 1f,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val ext = LocalP5rColors.current
@@ -204,8 +211,8 @@ fun SegmentedSwitchRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .defaultMinSize(minHeight = minHeight)
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding)
         ) {
             Icon(
                 imageVector = icon,
@@ -237,6 +244,7 @@ fun SegmentedSwitchRow(
             ExpressiveSwitch(
                 checked = checked,
                 enabled = enabled,
+                scale = switchScale,
                 onCheckedChange = null
             )
         }
@@ -377,7 +385,10 @@ fun SegmentedActionRow(
     onRowClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     index: Int,
-    count: Int
+    count: Int,
+    minHeight: Dp = 64.dp,
+    verticalPadding: Dp = 12.dp,
+    horizontalPadding: Dp = 16.dp
 ) {
     val ext = LocalP5rColors.current
     val shape = segmentedCardShape(index, count)
@@ -403,8 +414,8 @@ fun SegmentedActionRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .defaultMinSize(minHeight = minHeight)
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding)
         ) {
             Icon(
                 imageVector = icon,

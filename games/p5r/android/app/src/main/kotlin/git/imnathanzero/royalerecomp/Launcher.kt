@@ -249,6 +249,18 @@ class Launcher : ComponentActivity() {
 
         fun dataDir(): File = File(Environment.getExternalStorageDirectory(), DATA)
 
+        fun ensureNomedia() {
+            try {
+                val dir = dataDir()
+                if (!dir.exists()) dir.mkdirs()
+                if (dir.isDirectory) {
+                    val nomedia = File(dir, ".nomedia")
+                    if (!nomedia.exists()) nomedia.createNewFile()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         fun keysFile(c: Context, name: String): File = File(File(c.filesDir, "keys"), name)
 
         fun readConfig(f: File): MutableMap<String, String> {
@@ -2844,7 +2856,10 @@ class Launcher : ComponentActivity() {
         val gen = refreshGen.incrementAndGet()
         val access = hasAccess()
         storageGranted = access
-        if (access) load()
+        if (access) {
+            ensureNomedia()
+            load()
+        }
 
         for (o in optionDefs) {
             var v = config[o.key]
@@ -3242,6 +3257,7 @@ class Launcher : ComponentActivity() {
     private fun save() {
         if (!hasAccess()) return
         dataDir().mkdirs()
+        ensureNomedia()
         if (!dataDir().isDirectory) return
         load()
         for (o in optionDefs) {

@@ -61,7 +61,7 @@ void main() {
         }
 
         // Crisp integer-scaled 5x7 bitmap glyphs
-        uint count = min(uint(ov.fps_text.z + 0.5), 16u);
+        uint count = min(uint(ov.fps_text.z + 0.5), 20u);
         uint bright_n = uint(ov.fps_text.w + 0.5);
         float tx = (px.x - ov.fps_text.x) / scale;
         float ty = (px.y - ov.fps_text.y) / scale;

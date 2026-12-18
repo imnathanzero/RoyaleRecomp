@@ -106,7 +106,7 @@ const uint32_t kFont[32 * 7] = {
     0x00u, 0x00u, 0x0Cu, 0x0Cu, 0x00u, 0x00u, 0x00u   // 31 '·'
 };
 constexpr size_t kFontWords = 56 * 4;  // uvec4 font[56]
-constexpr size_t kOverlayBytes = 16 * kOverlayMax + 4 * kFontWords + 48 + 64;  // + fps_rect/meta/text + fps_chars[4]
+constexpr size_t kOverlayBytes = 16 * kOverlayMax + 4 * kFontWords + 48 + 80;  // + fps_rect/meta/text + fps_chars[5]
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 struct Push {
@@ -130,6 +130,7 @@ struct Pass {
     // Single-pass Mobile FSR 1 (NX_FSR=1): combined EASU + RCAS in g.render_pass across all display orientations.
     VkPipeline rcas = VK_NULL_HANDLE;
     bool fsr_logged = false;
+    bool fsr_init_failed = false;
     struct PresentSetEntry {
         uint64_t epoch = 0;
         VkImageView view = VK_NULL_HANDLE;
@@ -326,6 +327,7 @@ bool present_pass_targets(VkFormat format, const std::vector<VkImage>& images, V
         g.pipeline = g.overlay = VK_NULL_HANDLE, g.render_pass = VK_NULL_HANDLE;
         if (g.rcas) p_vkDestroyPipeline(d, g.rcas, nullptr);
         g.rcas = VK_NULL_HANDLE;
+        g.fsr_init_failed = false;
     }
     if (!g.pipeline && !make_pipeline(format)) {
         log("nvn/vk: present pass unavailable: frames are blitted");
@@ -389,7 +391,7 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     plat::OverlayShape shapes[kOverlayMax];
     size_t count = plat::touch_overlay(shapes, kOverlayMax);
     // Native pixel-space FPS + frametime capsule (toggled live via plat::fps_overlay()), top-left viewport safe area.
-    uint32_t fps_chars[16] = {};
+    uint32_t fps_chars[20] = {};
     float fps_rect[4] = {}, fps_meta[4] = {}, fps_text[4] = {};
     if (plat::fps_overlay() && !plat::game_paused() && count < kOverlayMax) {
         static uint64_t t0 = plat::monotonic_ns(), frames = 0;
@@ -404,12 +406,12 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
             frames = 0;
             t0 = now;
         }
-        // Fixed-width 15-char layout (" 58 FPS · 17.1 ms") so capsule width never jitters across 2-3 digit values.
-        char text[20];
+        // Fixed-width 17-char layout (" 58 FPS · 17.3 ms") so capsule width never jitters or clips 'ms'.
+        char text[24];
         std::snprintf(text, sizeof text, "%3u FPS * %4.1f ms", std::min<uint32_t>(fps, 999), std::clamp(avg_ms, 0.0f, 99.9f));
-        for (int i = 0; i < 16; i++) fps_chars[i] = 255u;
+        for (int i = 0; i < 20; i++) fps_chars[i] = 255u;
         uint32_t fps_count = 0;
-        for (const char* ch = text; *ch && fps_count < 16; ch++) {
+        for (const char* ch = text; *ch && fps_count < 20; ch++) {
             uint32_t gidx = 255u;
             if (*ch >= '0' && *ch <= '9') gidx = plat::kGlyphDigit0 + uint32_t(*ch - '0');
             else if (*ch == '.') gidx = 25u;
@@ -439,9 +441,10 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
         const float pill_h = glyph_h + 2.0f * pad_y;
         const float pill_w = 2.0f * pad_x + 2.0f * dot_r + dot_gap + text_w;
 
-        const float margin = std::round(th * 0.028f);
-        const float left_x = std::round(std::max(p.box[0] * tw + margin, tw * 0.095f));
-        const float top_y = std::round(p.box[1] * th + margin);
+        const float margin_x = std::round(th * 0.028f);
+        const float margin_y = std::round(th * 0.048f);
+        const float left_x = std::round(std::max(p.box[0] * tw + margin_x, tw * 0.095f));
+        const float top_y = std::round(p.box[1] * th + margin_y);
         const float tx = std::round(left_x + pad_x + 2.0f * dot_r + dot_gap);
         const float ty = std::round(top_y + pad_y);
 
@@ -482,7 +485,13 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     uint32_t dyn_off = uint32_t(ubo.offset);
     p.off[3] = tw / th;
 
-    // Single-pass Mobile FSR 1.0: upscale and sharpen only when actually upscaling (matches upstream > 1.01x guard).
+    // Single-pass Mobile FSR 1.0: lazily build pipeline on first live toggle so boot-OFF still hot-toggles cleanly.
+    if (fsr_on() && g.rcas == VK_NULL_HANDLE && !g.fsr_init_failed) {
+        if (!make_fsr()) {
+            log("nvn/vk: FSR unavailable: plain scaling");
+            g.fsr_init_failed = true;
+        }
+    }
     uint32_t out_w = uint32_t(bw * tw + 0.5f), out_h = uint32_t(bh * th + 0.5f);
     const bool use_fsr = fsr_on() && g.rcas != VK_NULL_HANDLE && out_w > cw * 1.01f && out_h > ch * 1.01f;
     p.off[2] = std::exp2(-fsr_sharpness());

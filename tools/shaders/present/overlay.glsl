@@ -15,5 +15,5 @@ layout(set = 0, binding = 1) uniform Overlay {
     vec4 fps_rect;       // xy = center (upright px), zw = half-size (upright px)
     vec4 fps_meta;       // xy = upright target (w, h) px, z = int glyph scale (px), w = dot state (0=ok, 1=warn, 2=drop)
     vec4 fps_text;       // x = text left (px), y = text top (px), z = char count, w = bright prefix count
-    uvec4 fps_chars[4];  // [0..15] glyph indices (0..31, 255=space)
+    uvec4 fps_chars[5];  // [0..19] glyph indices (0..31, 255=space)
 } ov;

@@ -5,6 +5,10 @@ package git.imnathanzero.royalerecomp
  * for live in-game sidebar toggles, pause gating, gyro recentering, and clean exit.
  */
 object GameBridge {
+    init {
+        System.loadLibrary("p5r")
+    }
+
     @JvmStatic external fun nativeSetFpsOverlay(on: Boolean)
     @JvmStatic external fun nativeSetFsr(on: Boolean)
     @JvmStatic external fun nativeSetBloomDisabled(off: Boolean)

@@ -421,6 +421,9 @@ struct MeshBoundsSlot {
 };
 
 void interval_setter_hook(CPU& c) {
+    while (plat::game_paused() && plat::window_visible()) {
+        plat::sleep_ns(16'000'000);
+    }
     scan_tasks();
     const uint64_t period = game_clock();
     frame_origin();

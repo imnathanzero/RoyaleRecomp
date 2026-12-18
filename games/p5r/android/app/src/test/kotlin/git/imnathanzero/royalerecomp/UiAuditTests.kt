@@ -250,4 +250,15 @@ class UiAuditTests {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun otaVersionComparison() {
+        assertTrue(OtaUpdater.isNewerVersion("v0.6.2", "0.6.1"))
+        assertTrue(OtaUpdater.isNewerVersion("v0.7.0", "0.6.1"))
+        assertTrue(OtaUpdater.isNewerVersion("1.0.0", "0.6.1"))
+        assertTrue(OtaUpdater.isNewerVersion("v0.6.1.1", "0.6.1"))
+        assertFalse(OtaUpdater.isNewerVersion("v0.6.1", "0.6.1"))
+        assertFalse(OtaUpdater.isNewerVersion("v0.6.0", "0.6.1"))
+        assertFalse(OtaUpdater.isNewerVersion("v0.5.9", "0.6.1"))
+    }
 }

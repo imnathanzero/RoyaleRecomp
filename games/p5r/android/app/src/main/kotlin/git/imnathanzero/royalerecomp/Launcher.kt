@@ -122,8 +122,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -373,6 +377,71 @@ class Launcher : ComponentActivity() {
     private var activeMessage by mutableStateOf<DialogMessage?>(null)
     private var snackbarMessage by mutableStateOf<String?>(null)
     private var showSaveImportDialog by mutableStateOf(false)
+    private var otaState by mutableStateOf<OtaState>(OtaState.Idle)
+    private var pendingOtaDialog by mutableStateOf<OtaReleaseInfo?>(null)
+
+    private fun appVersionName(): String {
+        return try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+        } catch (_: Exception) {
+            "0.0.0"
+        }
+    }
+
+    private fun checkOtaUpdates(interactive: Boolean) {
+        if (otaState is OtaState.Checking || otaState is OtaState.Downloading) return
+        otaState = OtaState.Checking
+        val current = appVersionName()
+        Thread {
+            try {
+                val release = OtaUpdater.checkLatestRelease()
+                runOnUiThread {
+                    if (release != null && OtaUpdater.isNewerVersion(release.tagName, current)) {
+                        otaState = OtaState.Available(release)
+                        if (interactive) pendingOtaDialog = release
+                    } else {
+                        otaState = OtaState.UpToDate
+                        if (interactive) snackbarMessage = "You're on the latest version (v$current)"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    otaState = if (interactive) {
+                        OtaState.Error(e.message ?: "Update check failed")
+                    } else {
+                        OtaState.Idle
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstallOta(release: OtaReleaseInfo) {
+        if (otaState is OtaState.Downloading) return
+        if (!OtaUpdater.canRequestPackageInstalls(this)) {
+            snackbarMessage = "Allow \"Install unknown apps\" for RoyaleRecomp, then tap Update again"
+            OtaUpdater.openInstallPermissionSettings(this)
+            return
+        }
+        otaState = OtaState.Downloading(release, 0)
+        Thread {
+            try {
+                val apkFile = OtaUpdater.downloadApk(this, release) { pct ->
+                    runOnUiThread { otaState = OtaState.Downloading(release, pct) }
+                }
+                runOnUiThread {
+                    otaState = OtaState.Available(release)
+                    OtaUpdater.installApk(this, apkFile)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    otaState = OtaState.Error(e.message ?: "Download failed")
+                    snackbarMessage = "Update failed: ${e.message ?: "unknown error"}"
+                }
+            }
+        }.start()
+    }
 
     private val pickGameLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { onGamePicked(it) }
@@ -578,6 +647,14 @@ class Launcher : ComponentActivity() {
 
         LaunchedEffect(pagerState.settledPage) {
             savedTab = pagerState.settledPage
+        }
+
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) {
+                if (otaState is OtaState.Idle) {
+                    checkOtaUpdates(interactive = false)
+                }
+            }
         }
 
         val onSelectTab: (Int) -> Unit = remember(pagerState, reducedMotion) {
@@ -836,6 +913,66 @@ class Launcher : ComponentActivity() {
                     }
                 },
                 confirmButton = {}
+            )
+        }
+
+        pendingOtaDialog?.let { release ->
+            val sizeMb = if (release.sizeBytes > 0) {
+                String.format(Locale.US, " (%.1f MB)", release.sizeBytes / (1024.0 * 1024.0))
+            } else {
+                ""
+            }
+            AlertDialog(
+                onDismissRequest = { pendingOtaDialog = null },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(28.dp),
+                title = {
+                    Text(
+                        "Update available: ${release.tagName}",
+                        modifier = Modifier.semantics { heading() }
+                    )
+                },
+                text = {
+                    val scrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(scrollState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "${release.apkName}$sizeMb",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            release.changelog.ifBlank { "No release notes provided." },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    FilledTonalButton(
+                        onClick = {
+                            pendingOtaDialog = null
+                            downloadAndInstallOta(release)
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Download & Install")
+                    }
+                },
+                dismissButton = {
+                    FilledTonalButton(
+                        onClick = { pendingOtaDialog = null },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Later")
+                    }
+                }
             )
         }
 
@@ -1386,7 +1523,7 @@ class Launcher : ComponentActivity() {
                                 onSecondaryClick = { removeDriver() },
                                 inlineActions = isWide,
                                 index = 0,
-                                count = 2
+                                count = 3
                             )
                         }
                         item(key = "debug_logs_card") {
@@ -1398,7 +1535,33 @@ class Launcher : ComponentActivity() {
                                 },
                                 inlineActions = isWide,
                                 index = 1,
-                                count = 2
+                                count = 3
+                            )
+                        }
+                        item(key = "ota_update_card") {
+                            val currentVer = remember { appVersionName() }
+                            val (otaSub, otaBtn, otaEnabled) = when (val st = otaState) {
+                                is OtaState.Idle -> Triple("Current: v$currentVer", "Check", true)
+                                is OtaState.Checking -> Triple("Current: v$currentVer · Checking…", "Checking…", false)
+                                is OtaState.UpToDate -> Triple("Current: v$currentVer · Up to date", "Check", true)
+                                is OtaState.Available -> Triple("Current: v$currentVer · ${st.release.tagName} available", "Update", true)
+                                is OtaState.Downloading -> Triple("Downloading ${st.release.tagName} (${st.progressPct}%)", "${st.progressPct}%", false)
+                                is OtaState.Error -> Triple("Current: v$currentVer · ${st.message}", "Retry", true)
+                            }
+                            ActionItemCard(
+                                title = "App updates",
+                                subtitle = otaSub,
+                                primaryLabel = otaBtn,
+                                primaryEnabled = otaEnabled,
+                                onPrimaryClick = {
+                                    when (val st = otaState) {
+                                        is OtaState.Available -> pendingOtaDialog = st.release
+                                        else -> checkOtaUpdates(interactive = true)
+                                    }
+                                },
+                                inlineActions = isWide,
+                                index = 2,
+                                count = 3
                             )
                         }
                     }

@@ -16,7 +16,12 @@ import java.io.FileNotFoundException
 class LogProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
-    override fun getType(uri: Uri): String = "text/plain"
+    override fun getType(uri: Uri): String =
+        if (uri.path?.endsWith(".apk", ignoreCase = true) == true) {
+            "application/vnd.android.package-archive"
+        } else {
+            "text/plain"
+        }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val path = uri.path ?: throw FileNotFoundException("Empty URI path")

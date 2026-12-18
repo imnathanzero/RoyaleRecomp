@@ -51,6 +51,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -207,9 +208,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.rememberScrollState
@@ -1309,135 +1312,182 @@ class Launcher : ComponentActivity() {
 
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = ext.heroCrimsonStart,
+            color = Color(0xFF24060A),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 172.dp)
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(ext.heroCrimsonStart, ext.heroCrimsonEnd)
+                            colors = listOf(Color(0xFF24060A), Color(0xFF380810))
                         )
                     )
-                    .drawBehind {
-                        // Layered tonal crimson geometric shapes (clean fallback when no cover image is present)
-                        val slash1 = Path().apply {
-                            moveTo(size.width * 0.58f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width, size.height)
-                            lineTo(size.width * 0.78f, size.height)
-                            close()
-                        }
-                        drawPath(slash1, color = ext.heroSlash)
-                        val slash2 = Path().apply {
-                            moveTo(size.width * 0.74f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width, size.height * 0.62f)
-                            close()
-                        }
-                        drawPath(slash2, color = ext.heroSlashSecondary)
-                    }
             ) {
                 if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.28f,
+                    Box(modifier = Modifier.matchParentSize()) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.CenterEnd,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(0.54f)
+                                .align(Alignment.CenterEnd)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.0f to Color(0xFF24060A).copy(alpha = 0.96f),
+                                        0.45f to Color(0xFF380810).copy(alpha = 0.92f),
+                                        0.68f to Color(0xFF380810).copy(alpha = 0.56f),
+                                        1.0f to Color(0xFF1A0408).copy(alpha = 0.16f)
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.58f to Color.Transparent,
+                                        1.0f to Color.Black.copy(alpha = 0.56f)
+                                    )
+                                )
+                        )
+                    }
+                } else {
+                    Box(
                         modifier = Modifier
                             .matchParentSize()
                             .drawBehind {
-                                drawRect(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(ext.heroCrimsonStart, Color.Transparent),
-                                        startX = 0f,
-                                        endX = size.width * 0.75f
-                                    )
-                                )
+                                val slash1 = Path().apply {
+                                    moveTo(size.width * 0.58f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width, size.height)
+                                    lineTo(size.width * 0.78f, size.height)
+                                    close()
+                                }
+                                drawPath(slash1, color = ext.heroSlash)
+                                val slash2 = Path().apply {
+                                    moveTo(size.width * 0.74f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width, size.height * 0.62f)
+                                    close()
+                                }
+                                drawPath(slash2, color = ext.heroSlashSecondary)
                             }
                     )
                 }
                 Column(
+                    verticalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp)
+                        .heightIn(min = 172.dp)
+                        .padding(18.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = heroGameTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.semantics { heading() }
-                            )
-                            Text(
-                                text = heroGameSubtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = ext.heroSubtitleFg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        val heroState = shaderState
-                        val pillState = when (heroState) {
-                            is ShaderTranslationState.Translating -> "translating"
-                            is ShaderTranslationState.Failed -> "failed"
-                            ShaderTranslationState.Idle -> if (isReady) "ready" else "setup"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ext.heroBadgeBg
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            AnimatedContent(
-                                targetState = pillState,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                                label = "hero_status_pill"
-                            ) { stateKey ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    if (stateKey == "ready") {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            ) {
+                                Text(
+                                    text = heroGameTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = heroGameSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val heroState = shaderState
+                            val pillState = when (heroState) {
+                                is ShaderTranslationState.Translating -> "translating"
+                                is ShaderTranslationState.Failed -> "failed"
+                                ShaderTranslationState.Idle -> if (isReady) "ready" else "setup"
+                            }
+                            val pillBg = if (pillState == "ready") {
+                                Color(0xFF0D1410).copy(alpha = 0.72f)
+                            } else {
+                                Color(0xFF120608).copy(alpha = 0.72f)
+                            }
+                            val pillBorder = when (pillState) {
+                                "ready" -> Color(0xFF4ADE80).copy(alpha = 0.28f)
+                                "failed" -> Color(0xFFF87171).copy(alpha = 0.35f)
+                                else -> Color.White.copy(alpha = 0.16f)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = pillBg,
+                                border = BorderStroke(1.dp, pillBorder),
+                                modifier = Modifier
+                                    .align(Alignment.Top)
+                                    .heightIn(min = 28.dp)
+                            ) {
+                                AnimatedContent(
+                                    targetState = pillState,
+                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                    label = "hero_status_pill"
+                                ) { stateKey ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        if (stateKey == "ready") {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = Color(0xFF4ADE80),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = when (stateKey) {
+                                                "translating" -> "Translating"
+                                                "failed" -> "Failed"
+                                                "ready" -> "Ready"
+                                                else -> "Setup needed"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color(0xFFF8FAFC),
+                                            maxLines = 1
                                         )
                                     }
-                                    Text(
-                                        text = when (stateKey) {
-                                            "translating" -> "Translating"
-                                            "failed" -> "Failed"
-                                            "ready" -> "Ready"
-                                            else -> "Setup needed"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
-                    }
-                    if (shaderState is ShaderTranslationState.Idle && !isReady && statusMessage.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ext.heroStatusFg,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                        )
+                        if (shaderState is ShaderTranslationState.Idle && !isReady && statusMessage.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = statusMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.heroStatusFg,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            )
+                        }
                     }
                     Spacer(Modifier.height(14.dp))
                     val numFmt = remember { NumberFormat.getIntegerInstance() }
@@ -1529,33 +1579,51 @@ class Launcher : ComponentActivity() {
                                     )
                                 }
                                 else -> {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        HeroStatusChip(
-                                            text = fpsLabel,
-                                            icon = Icons.Outlined.Bolt,
-                                            onClick = onOpenGraphics
-                                        )
-                                        HeroStatusChip(
-                                            text = resLabel,
-                                            icon = Icons.Outlined.Tv,
-                                            onClick = onOpenGraphics
-                                        )
+                                    val dockItems = buildList {
+                                        add(Triple(fpsLabel, Icons.Outlined.Bolt, onOpenGraphics))
+                                        add(Triple(resLabel, Icons.Outlined.Tv, onOpenGraphics))
                                         if (fsrOn) {
-                                            HeroStatusChip(
-                                                text = "FSR 1.0",
-                                                icon = Icons.Outlined.AutoAwesome,
-                                                onClick = onOpenGraphics
-                                            )
+                                            add(Triple("FSR 1.0", Icons.Outlined.AutoAwesome, onOpenGraphics))
                                         }
-                                        HeroStatusChip(
-                                            text = "$enabledMods ${if (enabledMods == 1) "Mod" else "Mods"}",
-                                            icon = Icons.Outlined.Extension,
-                                            onClick = onOpenMods
+                                        add(
+                                            Triple(
+                                                "$enabledMods ${if (enabledMods == 1) "Mod" else "Mods"}",
+                                                Icons.Outlined.Extension,
+                                                onOpenMods
+                                            )
                                         )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color(0xFF100709).copy(alpha = 0.68f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 38.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp)
+                                        ) {
+                                            dockItems.forEachIndexed { idx, (label, icon, action) ->
+                                                if (idx > 0) {
+                                                    Text(
+                                                        text = "·",
+                                                        fontSize = 12.sp,
+                                                        color = Color.White.copy(alpha = 0.32f),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                HeroDockItem(
+                                                    text = label,
+                                                    icon = icon,
+                                                    onClick = action
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1567,36 +1635,33 @@ class Launcher : ComponentActivity() {
     }
 
     @Composable
-    private fun HeroStatusChip(
+    private fun HeroDockItem(
         text: String,
         icon: ImageVector,
         onClick: () -> Unit
     ) {
-        val ext = LocalP5rColors.current
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(50),
-            color = ext.heroChipBg,
-            border = BorderStroke(1.dp, ext.heroChipBorder)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color(0xFFF8FAFC),
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFFF8FAFC),
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 

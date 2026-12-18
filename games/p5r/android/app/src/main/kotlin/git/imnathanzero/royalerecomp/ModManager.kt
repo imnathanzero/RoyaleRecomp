@@ -276,6 +276,25 @@ object ModManager {
         return copy
     }
 
+    fun deleteMod(id: String, dataRoot: File = Launcher.dataDir()): Boolean {
+        if (id.isBlank() || id == "." || id == ".." || id.contains('/') || id.contains('\\')) {
+            return false
+        }
+        val base = modsDir(dataRoot)
+        val target = File(base, id)
+        return try {
+            val baseCanon = base.canonicalFile
+            val targetCanon = target.canonicalFile
+            if (targetCanon.parentFile != baseCanon || !targetCanon.isDirectory) {
+                false
+            } else {
+                targetCanon.deleteRecursively()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun readLoadedReport(file: File): LoadedRuntimeReport? {
         if (!file.canRead()) return null
         return try {

@@ -63,8 +63,15 @@ data class P5rExtendedColors(
     val warnBg: Color,
     val warnFg: Color,
     val heroSlash: Color,
+    val heroSlashSecondary: Color,
     val heroCrimsonStart: Color,
     val heroCrimsonEnd: Color,
+    val heroFabBg: Color,
+    val heroSubtitleFg: Color,
+    val heroStatusFg: Color,
+    val heroBadgeBg: Color,
+    val heroChipBg: Color,
+    val heroChipBorder: Color,
     val heroButtonBg: Color,
     val heroButtonFg: Color,
 )
@@ -136,7 +143,14 @@ object P5rColors {
     // Locked Persona Crimson Hero Tokens (invariant across Monet wallpapers)
     val HeroCrimsonStart = Color(0xFF8E0012)
     val HeroCrimsonEnd = Color(0xFFC8001A)
+    val HeroFabBg = Color(0xFFD91E2A)
     val HeroSlash = Color(0x38FF4D5E)
+    val HeroSlashSecondary = Color(0x26FFFFFF)
+    val HeroSubtitleFg = Color(0xFFFFD6DA)
+    val HeroStatusFg = Color(0xFFFFE5E8)
+    val HeroBadgeBg = Color(0x2EFFFFFF)
+    val HeroChipBg = Color(0x24FFFFFF)
+    val HeroChipBorder = Color(0x3DFFFFFF)
     val HeroButtonBg = Color(0xFFFFF1F2)
     val HeroButtonFg = Color(0xFF7D000E)
 }
@@ -154,8 +168,15 @@ internal val DarkExtendedColors = P5rExtendedColors(
     warnBg = P5rColors.WarnBg,
     warnFg = P5rColors.WarnFg,
     heroSlash = P5rColors.HeroSlash,
+    heroSlashSecondary = P5rColors.HeroSlashSecondary,
     heroCrimsonStart = P5rColors.HeroCrimsonStart,
     heroCrimsonEnd = P5rColors.HeroCrimsonEnd,
+    heroFabBg = P5rColors.HeroFabBg,
+    heroSubtitleFg = P5rColors.HeroSubtitleFg,
+    heroStatusFg = P5rColors.HeroStatusFg,
+    heroBadgeBg = P5rColors.HeroBadgeBg,
+    heroChipBg = P5rColors.HeroChipBg,
+    heroChipBorder = P5rColors.HeroChipBorder,
     heroButtonBg = P5rColors.HeroButtonBg,
     heroButtonFg = P5rColors.HeroButtonFg,
 )
@@ -173,8 +194,15 @@ internal val LightExtendedColors = P5rExtendedColors(
     warnBg = P5rColors.LightWarnBg,
     warnFg = P5rColors.LightWarnFg,
     heroSlash = P5rColors.HeroSlash,
+    heroSlashSecondary = P5rColors.HeroSlashSecondary,
     heroCrimsonStart = P5rColors.HeroCrimsonStart,
     heroCrimsonEnd = P5rColors.HeroCrimsonEnd,
+    heroFabBg = P5rColors.HeroFabBg,
+    heroSubtitleFg = P5rColors.HeroSubtitleFg,
+    heroStatusFg = P5rColors.HeroStatusFg,
+    heroBadgeBg = P5rColors.HeroBadgeBg,
+    heroChipBg = P5rColors.HeroChipBg,
+    heroChipBorder = P5rColors.HeroChipBorder,
     heroButtonBg = P5rColors.HeroButtonBg,
     heroButtonFg = P5rColors.HeroButtonFg,
 )

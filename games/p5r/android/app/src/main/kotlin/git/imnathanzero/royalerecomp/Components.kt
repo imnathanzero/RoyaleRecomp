@@ -440,7 +440,7 @@ fun SegmentedActionRow(
                     shape = ActionButtonShape,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Text(
                         text = secondaryLabel,
@@ -458,7 +458,7 @@ fun SegmentedActionRow(
                         shape = ActionButtonShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier.heightIn(min = 44.dp)
                     ) {
                         Text(
                             text = primaryLabel,
@@ -472,7 +472,7 @@ fun SegmentedActionRow(
                         enabled = enabled && primaryEnabled,
                         shape = ActionButtonShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier.heightIn(min = 44.dp)
                     ) {
                         Text(
                             text = primaryLabel,
@@ -507,6 +507,7 @@ fun SegmentedModRow(
     onToggle: (Boolean) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onOpenDetails: (() -> Unit)? = null,
     rowModifier: Modifier = Modifier,
     dragHandleModifier: Modifier = Modifier,
     isDragging: Boolean = false
@@ -547,7 +548,7 @@ fun SegmentedModRow(
             .alpha(if (mod.enabled) 1f else 0.72f)
             .combinedClickable(
                 enabled = enabled,
-                onClick = { onToggle(!mod.enabled) },
+                onClick = { onOpenDetails?.invoke() ?: onToggle(!mod.enabled) },
                 onLongClick = { if (canMoveUp || canMoveDown) showMenu = true }
             )
     ) {

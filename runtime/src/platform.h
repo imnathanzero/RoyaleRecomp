@@ -150,6 +150,22 @@ bool audio_open(AudioDone done);
 bool audio_submit(const void* data, size_t bytes, void* ctx);  // false: no device (caller paces itself)
 uint32_t audio_queued();
 void audio_pause(bool paused);  // app in the background
+void audio_set_muted(bool muted);
+bool audio_muted();
+// Live in-game sidebar hooks (Android; safe no-ops/defaults elsewhere).
+void set_fps_overlay(bool on);
+bool fps_overlay();
+void set_fsr_enabled(bool on);
+bool fsr_enabled();
+void set_bloom_disabled(bool off);
+bool bloom_disabled();
+void set_touch_enabled_live(bool on);
+void set_touch_opacity_live(int pct);
+void reload_touch_layout();
+void set_game_paused(bool paused);
+bool game_paused();
+bool window_visible();
+void request_back_toggle();
 // Sound later than the game mixes it, by `ms`, so it stays with the picture when frames are slow (Android; elsewhere
 // nothing). The game's buffers still come back at the real-time rate.
 void audio_set_delay_ms(uint32_t ms);

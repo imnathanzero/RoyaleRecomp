@@ -1031,6 +1031,9 @@ void gpu_present(uint64_t texture, const int32_t* crop, uint64_t origin_ns) {
             }
     }
     plat::frame_presented();  // cores, CPU time, present intervals (frame_stats.cpp)
+    while (plat::game_paused() && plat::window_visible()) {
+        plat::sleep_ns(16'000'000);
+    }
     // SUBOPTIMAL re-makes the swapchain only when the surface size changed: Android returns it for every present when
     // the swapchain's transform is not the display's (a Galaxy S23 did for Hades), a rebuild per frame.
     bool remake = r == VK_ERROR_OUT_OF_DATE_KHR;

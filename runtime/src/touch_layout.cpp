@@ -19,14 +19,18 @@
 #include "touch_layout.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include <nx/game.h>
+#include "platform.h"
 
 namespace nx::plat {
 
@@ -92,11 +96,26 @@ const Layout* layout() {
     return l;
 }
 
+std::mutex g_touch_mu;
+std::atomic<uint64_t> g_layout_epoch{1};
+std::atomic<int> g_touch_enabled_state{-1};  // -1 uninit, 0 off, 1 on
+std::atomic<int> g_touch_hidden_state{-1};   // -1 uninit, 0 visible, 1 hidden
+std::atomic<int> g_touch_opacity_pct{-1};    // -1 uninit, 10..100
+std::string g_layout_override;
+int g_size_override = -1;
+bool g_overrides_loaded = false;
+
+void load_overrides_locked() {
+    g_overrides_loaded = true;
+    const char* e_l = std::getenv("NX_TOUCH_LAYOUT");
+    g_layout_override = e_l ? e_l : "";
+    const char* e_s = std::getenv("NX_TOUCH_SIZE");
+    g_size_override = e_s && *e_s ? std::atoi(e_s) : 100;
+}
+
 // NX_TOUCH_LAYOUT=A:x,y,r;B:...: the launcher's place for `name` (x, y across the screen, r a fraction of its height).
-bool layout_entry(const char* name, float& x, float& y, float& r) {
-    const char* e = std::getenv("NX_TOUCH_LAYOUT");
-    if (!e) return false;
-    const std::string all = e;
+bool layout_entry(const std::string& all, const char* name, float& x, float& y, float& r) {
+    if (all.empty()) return false;
     const size_t len = std::strlen(name);
     size_t pos = 0;
     while (pos < all.size()) {
@@ -120,47 +139,63 @@ int env_int(const char* name, int fallback) {
     return e && *e ? std::atoi(e) : fallback;
 }
 
-// The layout as the launcher set it (config.txt, which becomes the environment): NX_TOUCH_LAYOUT replaces the positions
-// and radii of the named buttons, NX_TOUCH_SIZE (50..160, percent) scales every radius. Read once.
+// The layout as the launcher set it (config.txt, reloaded live via reload_touch_layout()).
 const std::vector<TouchButton>& buttons() {
-    static const std::vector<TouchButton> v = [] {
+    thread_local uint64_t t_epoch = 0;
+    thread_local std::vector<TouchButton> t_buttons;
+    const uint64_t epoch = g_layout_epoch.load(std::memory_order_acquire);
+    if (t_epoch != epoch) {
+        std::string all;
+        int size_pct = 100;
+        {
+            std::lock_guard lk(g_touch_mu);
+            if (!g_overrides_loaded) load_overrides_locked();
+            all = g_layout_override;
+            size_pct = g_size_override;
+        }
         std::vector<TouchButton> out;
         const Layout* l = layout();
-        if (!l) return out;
-        for (size_t k = 0; k < l->count; k++) {
-            out.push_back(l->buttons[k].b);
-            layout_entry(l->buttons[k].name, out[k].x, out[k].y, out[k].r);
+        if (l) {
+            for (size_t k = 0; k < l->count; k++) {
+                out.push_back(l->buttons[k].b);
+                layout_entry(all, l->buttons[k].name, out[k].x, out[k].y, out[k].r);
+            }
+            float scale = float(std::clamp(size_pct, 50, 160)) / 100.0f;
+            for (auto& b : out) b.r *= scale;
         }
-        float scale = float(std::clamp(env_int("NX_TOUCH_SIZE", 100), 50, 160)) / 100.0f;
-        for (auto& b : out) b.r *= scale;
-        return out;
-    }();
-    return v;
+        t_buttons = std::move(out);
+        t_epoch = epoch;
+    }
+    return t_buttons;
 }
 
 }  // namespace
 
 // NX_TOUCH_SHOW=0 (launcher: On-screen buttons off): nothing is drawn and touches are ignored.
 bool touch_enabled() {
-    static const bool on = [] {
+    int st = g_touch_enabled_state.load(std::memory_order_relaxed);
+    if (st < 0) {
         const char* e = std::getenv("NX_TOUCH_SHOW");
-        return !(e && e[0] == '0');
-    }();
-    return on;
+        st = !(e && e[0] == '0') ? 1 : 0;
+        g_touch_enabled_state.store(st, std::memory_order_relaxed);
+    }
+    return st != 0;
 }
 
 // NX_TOUCH_HIDE=1: on-screen controls are invisible (not drawn), but touch inputs continue to register.
 bool touch_hidden() {
-    static const bool h = [] {
+    int st = g_touch_hidden_state.load(std::memory_order_relaxed);
+    if (st < 0) {
         const char* e_hide = std::getenv("NX_TOUCH_HIDE");
-        if (e_hide && e_hide[0] == '1') return true;
         const char* e_show = std::getenv("NX_TOUCH_SHOW");
-        if (e_show && (e_show[0] == '2' || std::strcmp(e_show, "hide") == 0 || std::strcmp(e_show, "hidden") == 0)) return true;
         const char* e_op = std::getenv("NX_TOUCH_OPACITY");
-        if (e_op && std::strcmp(e_op, "0") == 0) return true;
-        return false;
-    }();
-    return h;
+        bool h = (e_hide && e_hide[0] == '1') ||
+                 (e_show && (e_show[0] == '2' || std::strcmp(e_show, "hide") == 0 || std::strcmp(e_show, "hidden") == 0)) ||
+                 (e_op && std::strcmp(e_op, "0") == 0);
+        st = h ? 1 : 0;
+        g_touch_hidden_state.store(st, std::memory_order_relaxed);
+    }
+    return st != 0;
 }
 
 // NX_TOUCH_MIRROR=1 (left-handed): the stick takes the right half of the screen instead of the left.
@@ -174,30 +209,92 @@ bool touch_mirrored() {
 
 // NX_TOUCH_OPACITY (10..100, default 85): the drawn buttons' brightness relative to the original look.
 float touch_opacity_scale() {
-    static const float s = float(std::clamp(env_int("NX_TOUCH_OPACITY", 85), 10, 100)) / 85.0f;
-    return s;
+    int pct = g_touch_opacity_pct.load(std::memory_order_relaxed);
+    if (pct < 0) {
+        pct = std::clamp(env_int("NX_TOUCH_OPACITY", 85), 10, 100);
+        g_touch_opacity_pct.store(pct, std::memory_order_relaxed);
+    }
+    return float(pct) / 85.0f;
+}
+
+void set_touch_enabled_live(bool on) {
+    g_touch_enabled_state.store(on ? 1 : 0, std::memory_order_relaxed);
+}
+
+void set_touch_opacity_live(int pct) {
+    int clamped = std::clamp(pct, 10, 100);
+    g_touch_opacity_pct.store(clamped, std::memory_order_relaxed);
+    g_touch_hidden_state.store(0, std::memory_order_relaxed);
+}
+
+void reload_touch_layout() {
+    std::string root = data_root();
+    std::ifstream f(root + "/config.txt");
+    std::string line;
+    std::string new_layout;
+    int new_size = 100;
+    bool has_layout = false;
+    bool has_size = false;
+    while (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.rfind("NX_TOUCH_LAYOUT=", 0) == 0) {
+            new_layout = line.substr(16);
+            has_layout = true;
+        } else if (line.rfind("NX_TOUCH_SIZE=", 0) == 0) {
+            new_size = std::clamp(std::atoi(line.substr(14).c_str()), 50, 160);
+            has_size = true;
+        } else if (line.rfind("NX_TOUCH_OPACITY=", 0) == 0) {
+            int pct = std::atoi(line.substr(17).c_str());
+            if (pct == 0) g_touch_hidden_state.store(1, std::memory_order_relaxed);
+            else g_touch_opacity_pct.store(std::clamp(pct, 10, 100), std::memory_order_relaxed);
+        } else if (line.rfind("NX_TOUCH_SHOW=", 0) == 0) {
+            const std::string v = line.substr(14);
+            g_touch_enabled_state.store(v == "0" ? 0 : 1, std::memory_order_relaxed);
+        } else if (line.rfind("NX_TOUCH_HIDE=", 0) == 0) {
+            const std::string v = line.substr(14);
+            g_touch_hidden_state.store(v == "1" ? 1 : 0, std::memory_order_relaxed);
+        }
+    }
+    {
+        std::lock_guard lk(g_touch_mu);
+        if (has_layout) g_layout_override = std::move(new_layout);
+        else g_layout_override.clear();
+        g_size_override = has_size ? new_size : 100;
+        g_overrides_loaded = true;
+    }
+    g_layout_epoch.fetch_add(1, std::memory_order_release);
 }
 
 const TouchButton* touch_buttons(size_t& count) {
-    count = buttons().size();
-    return count ? buttons().data() : nullptr;
+    const auto& b = buttons();
+    count = b.size();
+    return count ? b.data() : nullptr;
 }
 
 bool touch_right_stick() { return layout() && layout()->right_stick; }
 
 // The stick's ring at rest: the layout's place (NX_TOUCH_MIRROR=1: mirrored), or the launcher's (STICK:x,y,r).
 void touch_stick_rest(float& x, float& y, float& r) {
-    struct Rest {
-        float x, y, r;
-    };
-    static const Rest rest = [] {
+    thread_local uint64_t t_epoch = 0;
+    thread_local float t_x = 0.15f, t_y = 0.76f, t_r = kStickRing;
+    const uint64_t epoch = g_layout_epoch.load(std::memory_order_acquire);
+    if (t_epoch != epoch) {
+        std::string all;
+        {
+            std::lock_guard lk(g_touch_mu);
+            if (!g_overrides_loaded) load_overrides_locked();
+            all = g_layout_override;
+        }
         const Layout* l = layout();
-        Rest v{l ? l->stick_x : 0.15f, l ? l->stick_y : 0.72f, kStickRing};
-        if (touch_mirrored()) v.x = 1 - v.x;
-        layout_entry("STICK", v.x, v.y, v.r);
-        return v;
-    }();
-    x = rest.x, y = rest.y, r = rest.r;
+        float vx = l ? l->stick_x : 0.15f;
+        float vy = l ? l->stick_y : 0.72f;
+        float vr = kStickRing;
+        if (touch_mirrored()) vx = 1 - vx;
+        layout_entry(all, "STICK", vx, vy, vr);
+        t_x = vx, t_y = vy, t_r = vr;
+        t_epoch = epoch;
+    }
+    x = t_x, y = t_y, r = t_r;
 }
 
 bool touch_stick_side(float x) {

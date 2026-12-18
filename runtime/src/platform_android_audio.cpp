@@ -98,6 +98,8 @@ void cb_stats(int32_t frames, size_t missing_bytes) {
     s.from_ns = s.last_ns = now;
 }
 
+std::atomic<bool> g_muted{false};
+
 aaudio_data_callback_result_t audio_cb(AAudioStream*, void*, void* out, int32_t frames) {
 #if NX_DIAGNOSTICS_ON
     const uint64_t diag_start = monotonic_ns();
@@ -127,6 +129,9 @@ aaudio_data_callback_result_t audio_cb(AAudioStream*, void*, void* out, int32_t 
             g_pending.pop_front();
         }
         pending_now = g_pending.size();
+    }
+    if (g_muted.load(std::memory_order_relaxed)) {
+        std::memset(dst, 0, size_t(frames) * 4);
     }
     cb_stats(frames, missing * 4);
     for (void* c : finished) g_done(c);
@@ -176,6 +181,9 @@ bool audio_open(AudioDone done) {
     if (headless() || std::getenv("NX_MUTE")) return false;
     return audio_stream_create();
 }
+
+void audio_set_muted(bool muted) { g_muted.store(muted, std::memory_order_relaxed); }
+bool audio_muted() { return g_muted.load(std::memory_order_relaxed); }
 
 void audio_pause(bool paused) {
     if (!g_stream) return;

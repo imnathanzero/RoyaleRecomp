@@ -162,7 +162,6 @@ uint64_t key_to_button(int32_t k) {
         case AKEYCODE_DPAD_UP: return kUp;
         case AKEYCODE_DPAD_RIGHT: return kRight;
         case AKEYCODE_DPAD_DOWN: return kDown;
-        case AKEYCODE_BACK: return kMinus;
         // A keyboard: Enter / Space confirm (A), Escape goes back (B). (Some tablets keep BUTTON_B for their stylus.)
         case AKEYCODE_ENTER: case AKEYCODE_NUMPAD_ENTER: case AKEYCODE_SPACE: case AKEYCODE_DPAD_CENTER: return kA;
         case AKEYCODE_ESCAPE: return kB;
@@ -185,7 +184,15 @@ int32_t on_input(android_app*, AInputEvent* e) {
     int32_t type = AInputEvent_getType(e);
     int32_t src = AInputEvent_getSource(e);
     if (type == AINPUT_EVENT_TYPE_KEY) {
-        uint64_t b = key_to_button(AKeyEvent_getKeyCode(e));
+        int32_t code = AKeyEvent_getKeyCode(e);
+        if (code == AKEYCODE_BACK) {
+            if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP && AKeyEvent_getRepeatCount(e) == 0) {
+                request_back_toggle();
+            }
+            return 1;
+        }
+        if (game_paused()) return 1;
+        uint64_t b = key_to_button(code);
         if (!b) return 0;
         g_gamepad = true;
         note_controller(AInputEvent_getDeviceId(e));
@@ -195,6 +202,7 @@ int32_t on_input(android_app*, AInputEvent* e) {
             g_pad_buttons.buttons &= ~b;
         return 1;
     }
+    if (game_paused()) return 1;
     if (type != AINPUT_EVENT_TYPE_MOTION) return 0;
     if ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
         g_gamepad = true;

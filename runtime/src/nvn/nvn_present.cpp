@@ -7,6 +7,7 @@
 //   final image has no meaningful alpha.
 // On by default on Android. NX_PRESENT_PASS=1 turns it on elsewhere (checking it on the Mac), =0 off (the blit).
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -69,8 +70,8 @@ constexpr size_t kOverlayMax = 32;  // Overlay.shape[32] in tools/shaders/presen
 
 // The labels' 5x7 glyphs, Overlay.font in overlay.glsl (a uniform block: a constant array indexed per pixel was slow on
 // the Adreno 610). One row per entry, bit 4 = the left column: 0 none, 1 A, 2 B, 3 X, 4 Y, 5 L, 6 R, 7 Z, 8 +, 9 -,
-// 10 up, 11 down, 12 left, 13 right, 14 3, 15..24 the digits 0..9 (the FPS counter).
-const uint32_t kFont[25 * 7] = {
+// 10 up, 11 down, 12 left, 13 right, 14 3, 15..24 digits 0..9, 25 '.', 26 'm', 27 's', 28 'F', 29 'P', 30 'S', 31 '·'.
+const uint32_t kFont[32 * 7] = {
     0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
     0x0Eu, 0x11u, 0x11u, 0x1Fu, 0x11u, 0x11u, 0x11u,
     0x1Eu, 0x11u, 0x11u, 0x1Eu, 0x11u, 0x11u, 0x1Eu,
@@ -95,10 +96,17 @@ const uint32_t kFont[25 * 7] = {
     0x06u, 0x08u, 0x10u, 0x1Eu, 0x11u, 0x11u, 0x0Eu,
     0x1Fu, 0x01u, 0x02u, 0x04u, 0x08u, 0x08u, 0x08u,
     0x0Eu, 0x11u, 0x11u, 0x0Eu, 0x11u, 0x11u, 0x0Eu,
-    0x0Eu, 0x11u, 0x11u, 0x0Fu, 0x01u, 0x02u, 0x0Cu
+    0x0Eu, 0x11u, 0x11u, 0x0Fu, 0x01u, 0x02u, 0x0Cu,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x0Cu, 0x0Cu,  // 25 '.'
+    0x00u, 0x00u, 0x1Au, 0x15u, 0x15u, 0x11u, 0x11u,  // 26 'm'
+    0x00u, 0x00u, 0x0Fu, 0x10u, 0x0Eu, 0x01u, 0x1Eu,  // 27 's'
+    0x1Fu, 0x10u, 0x10u, 0x1Eu, 0x10u, 0x10u, 0x10u,  // 28 'F'
+    0x1Eu, 0x11u, 0x11u, 0x1Eu, 0x10u, 0x10u, 0x10u,  // 29 'P'
+    0x0Fu, 0x10u, 0x10u, 0x0Eu, 0x01u, 0x01u, 0x1Eu,  // 30 'S'
+    0x00u, 0x00u, 0x0Cu, 0x0Cu, 0x00u, 0x00u, 0x00u   // 31 '·'
 };
-constexpr size_t kFontWords = 44 * 4;  // uvec4 font[44]
-constexpr size_t kOverlayBytes = 16 * kOverlayMax + 4 * kFontWords;
+constexpr size_t kFontWords = 56 * 4;  // uvec4 font[56]
+constexpr size_t kOverlayBytes = 16 * kOverlayMax + 4 * kFontWords + 48 + 64;  // + fps_rect/meta/text + fps_chars[4]
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 struct Push {
@@ -132,13 +140,7 @@ struct Pass {
     uint32_t set_cache_next = 0;
 } g;
 
-bool fsr_on() {
-    static const bool on = [] {
-        const char* e = std::getenv("NX_FSR");
-        return e && e[0] == '1';
-    }();
-    return on;
-}
+bool fsr_on() { return plat::fsr_enabled(); }
 
 float fsr_sharpness() {  // stops of sharpening: 0 the most, 2 none (FSR's own default is 0.2)
     static const float v = [] {
@@ -386,26 +388,90 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     // The touch controls (platform_android_input.cpp), in upright uv; none elsewhere.
     plat::OverlayShape shapes[kOverlayMax];
     size_t count = plat::touch_overlay(shapes, kOverlayMax);
-    // NX_SHOW_FPS=1 (the launcher's FPS counter, off by default): presents over the last second, top left.
-    static const bool show_fps = [] {
-        const char* e = std::getenv("NX_SHOW_FPS");
-        return e && e[0] == '1';
-    }();
-    if (show_fps && count < kOverlayMax) {
+    // Native pixel-space FPS + frametime capsule (toggled live via plat::fps_overlay()), top-left viewport safe area.
+    uint32_t fps_chars[16] = {};
+    float fps_rect[4] = {}, fps_meta[4] = {}, fps_text[4] = {};
+    if (plat::fps_overlay() && !plat::game_paused() && count < kOverlayMax) {
         static uint64_t t0 = plat::monotonic_ns(), frames = 0;
         static uint32_t fps = 0;
+        static float avg_ms = 0.0f;
         uint64_t now = plat::monotonic_ns();
         frames++;
-        if (now - t0 >= 1'000'000'000ull) fps = uint32_t((frames * 1'000'000'000ull + (now - t0) / 2) / (now - t0)), frames = 0, t0 = now;
-        uint32_t v = std::min<uint32_t>(fps, 99);
-        uint32_t label = (plat::kGlyphDigit0 + v / 10) | (plat::kGlyphDigit0 + v % 10) << 5;
-        shapes[count++] = {0.20f, 0.05f, 0.035f, 0.0f, label};
+        uint64_t dt = now - t0;
+        if (dt >= 350'000'000ull) {
+            fps = uint32_t((frames * 1'000'000'000ull + dt / 2) / dt);
+            avg_ms = float(dt) / (1e6f * float(frames));
+            frames = 0;
+            t0 = now;
+        }
+        // Fixed-width 15-char layout (" 58 FPS · 17.1 ms") so capsule width never jitters across 2-3 digit values.
+        char text[20];
+        std::snprintf(text, sizeof text, "%3u FPS * %4.1f ms", std::min<uint32_t>(fps, 999), std::clamp(avg_ms, 0.0f, 99.9f));
+        for (int i = 0; i < 16; i++) fps_chars[i] = 255u;
+        uint32_t fps_count = 0;
+        for (const char* ch = text; *ch && fps_count < 16; ch++) {
+            uint32_t gidx = 255u;
+            if (*ch >= '0' && *ch <= '9') gidx = plat::kGlyphDigit0 + uint32_t(*ch - '0');
+            else if (*ch == '.') gidx = 25u;
+            else if (*ch == 'm') gidx = 26u;
+            else if (*ch == 's') gidx = 27u;
+            else if (*ch == 'F') gidx = 28u;
+            else if (*ch == 'P') gidx = 29u;
+            else if (*ch == 'S') gidx = 30u;
+            else if (*ch == '*') gidx = 31u;
+            fps_chars[fps_count++] = gidx;
+        }
+        static const float target_fps = [] {
+            const char* e = std::getenv("NX_FPS_CAP");
+            return (e && std::atoi(e) >= 55) ? 60.0f : 30.0f;
+        }();
+        const int dot_state = (float(fps) >= target_fps * 0.90f) ? 0
+                            : (float(fps) >= target_fps * 0.70f) ? 1
+                                                                 : 2;
+
+        const int scale = std::max(2, int(std::lround(th * 0.024f / 7.0f)));
+        const float glyph_h = 7.0f * float(scale);
+        const float pad_y = std::round(glyph_h * 0.60f);
+        const float pad_x = std::round(glyph_h * 1.10f);
+        const float dot_r = std::max(2.5f, float(scale) * 1.1f);
+        const float dot_gap = float(scale) * 4.0f;
+        const float text_w = float(fps_count * 6u - 1u) * float(scale);
+        const float pill_h = glyph_h + 2.0f * pad_y;
+        const float pill_w = 2.0f * pad_x + 2.0f * dot_r + dot_gap + text_w;
+
+        const float margin = std::round(th * 0.028f);
+        const float left_x = std::round(std::max(p.box[0] * tw + margin, tw * 0.095f));
+        const float top_y = std::round(p.box[1] * th + margin);
+        const float tx = std::round(left_x + pad_x + 2.0f * dot_r + dot_gap);
+        const float ty = std::round(top_y + pad_y);
+
+        fps_rect[0] = left_x + pill_w * 0.5f;
+        fps_rect[1] = top_y + pill_h * 0.5f;
+        fps_rect[2] = pill_w * 0.5f;
+        fps_rect[3] = pill_h * 0.5f;
+
+        fps_meta[0] = tw;
+        fps_meta[1] = th;
+        fps_meta[2] = float(scale);
+        fps_meta[3] = float(dot_state);
+
+        fps_text[0] = tx;
+        fps_text[1] = ty;
+        fps_text[2] = float(fps_count);
+        fps_text[3] = 7.0f;  // "%3u FPS" bright prefix; " · %4.1f ms" muted
+
+        shapes[count++] = {0.0f, 0.0f, -1.0f, 0.0f, 0u};  // z < 0 => pixel-SDF rounded pill sentinel
     }
     // The set is cached per (descriptor epoch, view, upload buffer) while dynamic UBO offsets change per frame.
     Upload ubo = upload_alloc(kOverlayBytes, 256);
     if (count) {
         std::memset(ubo.ptr, 0, kOverlayBytes);
-        std::memcpy(static_cast<uint8_t*>(ubo.ptr) + 16 * kOverlayMax, kFont, sizeof kFont);
+        uint8_t* base = static_cast<uint8_t*>(ubo.ptr);
+        std::memcpy(base + 16 * kOverlayMax, kFont, sizeof kFont);
+        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords, fps_rect, sizeof fps_rect);
+        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 16, fps_meta, sizeof fps_meta);
+        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 32, fps_text, sizeof fps_text);
+        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 48, fps_chars, sizeof fps_chars);
         auto* dst = reinterpret_cast<float*>(ubo.ptr);
         for (size_t k = 0; k < count; k++)
             dst[4 * k] = shapes[k].x, dst[4 * k + 1] = shapes[k].y, dst[4 * k + 2] = shapes[k].r,

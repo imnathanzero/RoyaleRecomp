@@ -76,6 +76,11 @@ std::string g_internal_dir;  // ANativeActivity::internalDataPath (the imported 
 std::atomic<ANativeWindow*> g_window{nullptr};
 std::atomic<uint64_t> g_window_gen{0};  // bumped for every new window
 std::atomic<bool> g_visible{false};
+std::atomic<int> g_fps_overlay_state{-1};
+std::atomic<int> g_fsr_state{-1};
+std::atomic<int> g_bloom_disabled_state{-1};
+std::atomic<bool> g_bg_paused{false};
+std::atomic<bool> g_menu_paused{false};
 }  // namespace
 
 // ---- memory ---------------------------------------------------------------------------------------------------
@@ -444,6 +449,51 @@ ANativeWindow* android_window() { return g_window.load(); }  // platform_android
 android_app* android_app_ptr() { return g_app; }             // platform_android.h
 
 bool window_minimized() { return !g_visible || !g_window; }
+bool window_visible() { return g_visible.load(std::memory_order_relaxed) && g_window != nullptr; }
+
+void set_fps_overlay(bool on) { g_fps_overlay_state.store(on ? 1 : 0, std::memory_order_relaxed); }
+bool fps_overlay() {
+    int s = g_fps_overlay_state.load(std::memory_order_relaxed);
+    if (s < 0) {
+        const char* e = std::getenv("NX_SHOW_FPS");
+        s = (e && e[0] == '1') ? 1 : 0;
+        g_fps_overlay_state.store(s, std::memory_order_relaxed);
+    }
+    return s != 0;
+}
+
+void set_fsr_enabled(bool on) { g_fsr_state.store(on ? 1 : 0, std::memory_order_relaxed); }
+bool fsr_enabled() {
+    int s = g_fsr_state.load(std::memory_order_relaxed);
+    if (s < 0) {
+        const char* e = std::getenv("NX_FSR");
+        s = (e && e[0] == '1') ? 1 : 0;
+        g_fsr_state.store(s, std::memory_order_relaxed);
+    }
+    return s != 0;
+}
+
+void set_bloom_disabled(bool off) { g_bloom_disabled_state.store(off ? 1 : 0, std::memory_order_relaxed); }
+bool bloom_disabled() {
+    int s = g_bloom_disabled_state.load(std::memory_order_relaxed);
+    if (s < 0) {
+        const char* e = std::getenv("NX_DISABLE_BLOOM");
+        s = (e && (e[0] == '1' || std::strcmp(e, "true") == 0)) ? 1 : 0;
+        g_bloom_disabled_state.store(s, std::memory_order_relaxed);
+    }
+    return s != 0;
+}
+
+bool game_paused() {
+    return g_bg_paused.load(std::memory_order_relaxed) || g_menu_paused.load(std::memory_order_relaxed);
+}
+
+void set_game_paused(bool paused) {
+    g_menu_paused.store(paused, std::memory_order_relaxed);
+    const bool any_paused = game_paused();
+    audio_pause(any_paused);
+    motion_pause(any_paused);
+}
 
 void screen_size(uint32_t& w, uint32_t& h) {
     ANativeWindow* win = static_cast<ANativeWindow*>(create_window());
@@ -854,18 +904,24 @@ void on_cmd(android_app* app, int32_t cmd) {
         case APP_CMD_LOST_FOCUS:
             break;
         case APP_CMD_PAUSE:  // home, app switcher, screen off: the game holds (no window), so does its sound
+            g_bg_paused.store(true, std::memory_order_relaxed);
             audio_pause(true);
             motion_pause(true);
             nx::nvn::pipeline_cache_save();
             break;
         case APP_CMD_STOP:
         case APP_CMD_DESTROY:
+            g_bg_paused.store(true, std::memory_order_relaxed);
+            g_menu_paused.store(false, std::memory_order_relaxed);
             motion_pause(true);
             nx::nvn::pipeline_cache_save();
             break;
         case APP_CMD_RESUME:
-            audio_pause(false);
-            motion_pause(false);
+            g_bg_paused.store(false, std::memory_order_relaxed);
+            if (!g_menu_paused.load(std::memory_order_relaxed)) {
+                audio_pause(false);
+                motion_pause(false);
+            }
             break;
     }
 }
@@ -926,10 +982,29 @@ void hide_system_bars(JNIEnv* env, jobject activity) {
 }
 
 int on_ui_request(int fd, int, void*) {
-    char buf[16];
-    while (read(fd, buf, sizeof buf) > 0) {
+    char buf[32];
+    bool do_immersive = false;
+    bool do_back = false;
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof buf)) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] == 1) do_immersive = true;
+            else if (buf[i] == 2) do_back = true;
+        }
     }
-    if (g_activity) hide_system_bars(g_activity->env, g_activity->clazz);
+    if (g_activity) {
+        if (do_immersive) hide_system_bars(g_activity->env, g_activity->clazz);
+        if (do_back) {
+            JNIEnv* env = g_activity->env;
+            jclass cls = env->GetObjectClass(g_activity->clazz);
+            jmethodID mid = cls ? env->GetMethodID(cls, "onNativeBackPressed", "()V") : nullptr;
+            if (mid && !env->ExceptionCheck()) {
+                env->CallVoidMethod(g_activity->clazz, mid);
+            }
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (cls) env->DeleteLocalRef(cls);
+        }
+    }
     return 1;
 }
 
@@ -940,9 +1015,49 @@ void request_immersive() {
 
 }  // namespace
 
+namespace nx::plat {
+void request_back_toggle() {
+    char c = 2;
+    if (g_ui_pipe[1] >= 0) (void)write(g_ui_pipe[1], &c, 1);
+}
+}  // namespace nx::plat
+
 // Frames presented so far, for the launcher's FPS counter (GameActivity.nativeFrames, in the game's own process).
 extern "C" JNIEXPORT jlong JNICALL Java_io_github_belmantegu_wonderrecomp_GameActivity_nativeFrames(JNIEnv*, jclass) {
     return jlong(nx::g_frame.load());
+}
+
+// Live in-game sidebar hooks (git.imnathanzero.royalerecomp.GameBridge).
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFpsOverlay(JNIEnv*, jclass, jboolean on) {
+    nx::plat::set_fps_overlay(on == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetFsr(JNIEnv*, jclass, jboolean on) {
+    nx::plat::set_fsr_enabled(on == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetBloomDisabled(JNIEnv*, jclass, jboolean off) {
+    nx::plat::set_bloom_disabled(off == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchEnabled(JNIEnv*, jclass, jboolean on) {
+    nx::plat::set_touch_enabled_live(on == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetTouchOpacity(JNIEnv*, jclass, jint pct) {
+    nx::plat::set_touch_opacity_live(int(pct));
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeReloadTouchLayout(JNIEnv*, jclass) {
+    nx::plat::reload_touch_layout();
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeRecenterGyro(JNIEnv*, jclass) {
+    nx::plat::motion_recenter();
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetMuted(JNIEnv*, jclass, jboolean muted) {
+    nx::plat::audio_set_muted(muted == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
+    nx::plat::set_game_paused(paused == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit(JNIEnv*, jclass) {
+    nx::plat::set_game_paused(false);
+    nx::nvn::pipeline_cache_save();
 }
 
 extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity, void* saved, size_t size) {

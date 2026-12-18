@@ -535,13 +535,26 @@ int reject_plane(const Planes& pl, const float* b, float* dist = nullptr, float*
 // crowd NPC rendering without leaving null CrowdUnit pointers in CrowdManager or stalling FLD_CROWD_* waits.
 void crowd_draw_hook(CPU& c) { c.x[0] = 0; }
 
-// NX_DISABLE_BLOOM=1: main+0xfcaa70 reads P5R's native post-process feature bytes at [g+0x2500] (bloom) and
-// [g+0x2501] (star glare) before running bloom passes and selecting the composite shader variant. Clearing both
-// right before post-processing runs skips all bloom/glare passes natively while keeping tone mapping intact.
+// Always installed so bloom/glare can be toggled live from the in-game sidebar without restarting.
+// Clears [g+0x2500] (bloom) and [g+0x2501] (star glare) when plat::bloom_disabled() is true, and restores
+// the engine's original bytes when re-enabled.
 void postprocess_hook(CPU& c) {
+    static bool s_saved = false;
+    static uint8_t s_orig_bloom = 1, s_orig_glare = 1;
     if (const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50)) {
-        st<uint8_t>(g + 0x2500, 0);
-        st<uint8_t>(g + 0x2501, 0);
+        if (plat::bloom_disabled()) {
+            if (!s_saved) {
+                s_orig_bloom = ld<uint8_t>(g + 0x2500);
+                s_orig_glare = ld<uint8_t>(g + 0x2501);
+                s_saved = true;
+            }
+            st<uint8_t>(g + 0x2500, 0);
+            st<uint8_t>(g + 0x2501, 0);
+        } else if (s_saved) {
+            st<uint8_t>(g + 0x2500, s_orig_bloom);
+            st<uint8_t>(g + 0x2501, s_orig_glare);
+            s_saved = false;
+        }
     }
     call(c, g_postprocess);
 }
@@ -936,11 +949,10 @@ void game::after_init() {
             else
                 log("p5r: crowd draw callback could not be hooked: NX_NO_CROWD off");
         }
-        if (env_flag("NX_DISABLE_BLOOM")) {
-            if ((g_postprocess = hook_function(m->base + 0xfcaa70, postprocess_hook)))
-                log("p5r: bloom and glare disabled (NX_DISABLE_BLOOM=1 via main+0xfcaa70)");
-            else
-                log("p5r: post-process entry could not be hooked: NX_DISABLE_BLOOM off");
+        if ((g_postprocess = hook_function(m->base + 0xfcaa70, postprocess_hook))) {
+            log("p5r: post-process hook installed (bloom disabled=%d via main+0xfcaa70)", plat::bloom_disabled() ? 1 : 0);
+        } else {
+            log("p5r: post-process entry could not be hooked: NX_DISABLE_BLOOM off");
         }
         if (env_flag("NX_SKIP_INTRO")) {
             if ((g_game_sequence = hook_function(m->base + 0xcb3b50, game_sequence_hook)))

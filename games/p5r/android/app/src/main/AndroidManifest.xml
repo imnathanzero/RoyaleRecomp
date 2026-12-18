@@ -34,12 +34,10 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ImportActivity"
+        <service
+            android:name=".ImportService"
             android:exported="false"
-            android:process=":import"
-            android:theme="@style/LauncherTheme"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+            android:process=":import" />
 
         <activity
             android:name=".ControlsEditor"
@@ -49,8 +47,9 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
 
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".GameActivity"
             android:exported="true"
+            android:process=":game"
             android:theme="@style/Fullscreen"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"

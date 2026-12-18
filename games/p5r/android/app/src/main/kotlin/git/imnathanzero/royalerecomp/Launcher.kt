@@ -1,9 +1,11 @@
 package git.imnathanzero.royalerecomp
 
-import android.app.NativeActivity
+import android.app.ActivityManager
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
@@ -20,10 +22,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
 import android.view.Surface
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -32,6 +41,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +50,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -86,21 +97,28 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Groups
@@ -134,11 +152,14 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumTopAppBar
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -150,6 +171,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.graphicsLayer
@@ -176,6 +198,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -205,6 +228,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.RandomAccessFile
+import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -282,6 +306,12 @@ class Launcher : ComponentActivity() {
     }
 
     private enum class SettingsRoute { ROOT, DISPLAY, CONTROLS, DATA }
+
+    private sealed interface ShaderTranslationState {
+        data object Idle : ShaderTranslationState
+        data class Translating(val phase: Int = 1, val done: Int = 0, val total: Int = 0) : ShaderTranslationState
+        data class Failed(val error: String) : ShaderTranslationState
+    }
 
     private data class DialogMessage(val title: String, val message: String)
 
@@ -460,9 +490,127 @@ class Launcher : ComponentActivity() {
     private var showSaveImportDialog by mutableStateOf(false)
     private var otaState by mutableStateOf<OtaState>(OtaState.Idle)
     private var pendingOtaDialog by mutableStateOf<OtaReleaseInfo?>(null)
-    private var heroGameSubtitle by mutableStateOf("Persona 5 Royal")
+    private var heroGameTitle by mutableStateOf("Persona 5 Royal")
+    private var heroGameSubtitle by mutableStateOf("Nintendo Switch")
     private var heroCoverTick by mutableStateOf(0)
     private var controlExtractUri by mutableStateOf<String?>(null)
+    private var shaderState by mutableStateOf<ShaderTranslationState>(ShaderTranslationState.Idle)
+    private val isTranslating: Boolean get() = shaderState is ShaderTranslationState.Translating
+    private var importBound = false
+    private var importServiceMessenger: Messenger? = null
+
+    private val importReplyHandler = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            when (msg.what) {
+                ImportService.MSG_PROGRESS -> {
+                    if (shaderState !is ShaderTranslationState.Translating) return
+                    val d = msg.data
+                    shaderState = ShaderTranslationState.Translating(
+                        phase = d.getInt(ImportService.KEY_PHASE, msg.arg1),
+                        done = d.getInt(ImportService.KEY_DONE, 0),
+                        total = d.getInt(ImportService.KEY_TOTAL, 0)
+                    )
+                }
+                ImportService.MSG_DONE -> {
+                    val rc = msg.arg1
+                    val err = msg.data.getString(ImportService.KEY_ERROR).orEmpty()
+                    unbindImportService()
+                    updateKeepScreenOn(false)
+                    if (rc == 0) {
+                        shaderState = ShaderTranslationState.Idle
+                        refresh()
+                        launchGameActivity()
+                    } else {
+                        shaderState = ShaderTranslationState.Failed(
+                            err.ifBlank { "Shader translation failed" }
+                        )
+                        refresh()
+                    }
+                }
+                else -> super.handleMessage(msg)
+            }
+        }
+    }
+
+    private val importReplyMessenger = Messenger(importReplyHandler)
+
+    private val importConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (shaderState !is ShaderTranslationState.Translating) {
+                unbindImportService()
+                return
+            }
+            val svc = Messenger(service)
+            importServiceMessenger = svc
+            val keys = keysFile(this@Launcher, "prod.keys")
+            val titleKeys = keysFile(this@Launcher, "title.keys")
+            val startMsg = Message.obtain(null, ImportService.MSG_START).apply {
+                replyTo = importReplyMessenger
+                data = Bundle().apply {
+                    putString(ImportService.KEY_URI, gameUri().orEmpty())
+                    putString(ImportService.KEY_NAME, gameName())
+                    putString(ImportService.KEY_KEYS, keys.path)
+                    putString(ImportService.KEY_TITLE_KEYS, if (titleKeys.exists()) titleKeys.path else "")
+                    putString(ImportService.KEY_DATA_DIR, dataDir().path)
+                    putString(ImportService.KEY_WORK_DIR, File(cacheDir, "import").path)
+                    putInt(ImportService.KEY_JOBS, maxOf(2, Runtime.getRuntime().availableProcessors()))
+                }
+            }
+            try {
+                svc.send(startMsg)
+            } catch (_: Exception) {
+                unbindImportService()
+                updateKeepScreenOn(false)
+                shaderState = ShaderTranslationState.Failed("Could not start shader worker")
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            importServiceMessenger = null
+            importBound = false
+            if (shaderState is ShaderTranslationState.Translating) {
+                updateKeepScreenOn(false)
+                shaderState = ShaderTranslationState.Failed("Shader worker stopped unexpectedly")
+            }
+        }
+    }
+
+    private val displayOptionKeys = listOf(
+        "RESOLUTION", "NX_HUD_1080", "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
+        "NX_STRETCH", "NX_ULTRAWIDE", "NX_P5R_DIST_CULL", "NX_NO_CROWD",
+        "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
+    )
+    private val controlsOptionKeys = listOf(
+        "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY",
+        "NX_STICK_SENSITIVITY", "NX_CAMERA_SENSITIVITY", "NX_GAMEPAD_LAYOUT",
+        "NX_MOTION_ENABLE", "NX_MOTION_SOURCE", "NX_MOTION_SENSITIVITY"
+    )
+
+    private fun resetSettingsRoute(route: SettingsRoute) {
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        when (route) {
+            SettingsRoute.DISPLAY -> {
+                for (key in displayOptionKeys) {
+                    optionMap[key]?.let { picks[key] = it.defaultPick }
+                }
+                save()
+                notifySnack("Resolution & Graphics reset to defaults")
+            }
+            SettingsRoute.CONTROLS -> {
+                for (key in controlsOptionKeys) {
+                    optionMap[key]?.let { picks[key] = it.defaultPick }
+                }
+                config.remove("NX_MOTION_BIAS")
+                motionCalStatus = "Place device still, then tap Calibrate (L3+R3 recenters in-game)"
+                save()
+                notifySnack("Touch & Six-axis motion reset to defaults")
+            }
+            else -> Unit
+        }
+    }
 
     private fun appVersionName(): String {
         return try {
@@ -549,9 +697,6 @@ class Launcher : ComponentActivity() {
     }
     private val pickModZipLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.data?.let { importModZip(it) }
-    }
-    private val prepareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        refresh()
     }
     private val controlsEditorLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) {
@@ -683,6 +828,23 @@ class Launcher : ComponentActivity() {
         refresh()
     }
 
+    override fun onDestroy() {
+        if (importBound || isTranslating) {
+            cancelShaderTranslation(refreshUi = false)
+        }
+        updateKeepScreenOn(false)
+        importReplyHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun updateKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun LauncherScreen() {
@@ -720,7 +882,10 @@ class Launcher : ComponentActivity() {
             derivedStateOf { programmaticTargetTab ?: pagerState.targetPage }
         }
 
-        BackHandler(enabled = activeNavTab == 2 && settingsRoute != SettingsRoute.ROOT) {
+        BackHandler(enabled = isTranslating) {
+            cancelShaderTranslation()
+        }
+        BackHandler(enabled = !isTranslating && activeNavTab == 2 && settingsRoute != SettingsRoute.ROOT) {
             settingsRoute = SettingsRoute.ROOT
         }
 
@@ -779,36 +944,132 @@ class Launcher : ComponentActivity() {
             floatingActionButton = {
                 when (activeNavTab) {
                     0 -> {
-                        ExtendedFloatingActionButton(
-                            onClick = { onPlayClick() },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.SportsEsports,
-                                    contentDescription = null
-                                )
+                        val fabMode = when (shaderState) {
+                            is ShaderTranslationState.Translating -> "translating"
+                            is ShaderTranslationState.Failed -> "failed"
+                            ShaderTranslationState.Idle -> if (isReady) "ready" else "setup"
+                        }
+                        AnimatedContent(
+                            targetState = fabMode,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                }
                             },
-                            text = {
-                                Text(
-                                    text = if (isReady) "Play" else playLabel,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            },
-                            containerColor = if (isReady) Color(0xFFD91E2A) else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = if (isReady) Color.White else ext.disabledText,
-                            shape = RoundedCornerShape(18.dp)
-                        )
+                            label = "home_fab_morph"
+                        ) { mode ->
+                            when (mode) {
+                                "translating" -> {
+                                    ExtendedFloatingActionButton(
+                                        onClick = { cancelShaderTranslation() },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            RoundedCornerShape(18.dp)
+                                        )
+                                    )
+                                }
+                                "failed" -> {
+                                    ExtendedFloatingActionButton(
+                                        onClick = { prepare() },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = {
+                                            Text(
+                                                text = "Retry",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        containerColor = ext.heroFabBg,
+                                        contentColor = Color.White,
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                }
+                                "ready" -> {
+                                    ExtendedFloatingActionButton(
+                                        onClick = { onPlayClick() },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SportsEsports,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = {
+                                            Text(
+                                                text = "Play",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        containerColor = ext.heroFabBg,
+                                        contentColor = Color.White,
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                }
+                                else -> {
+                                    val (fabIcon, fabText) = when {
+                                        !storageGranted -> Icons.Rounded.FolderOpen to "Grant access"
+                                        gameUri() != null && !gameReadableState -> Icons.Outlined.Description to "Choose game"
+                                        gameUri() != null && !hasKeys() -> Icons.Outlined.Key to "Choose keys"
+                                        gameUri() != null && !prepared() -> Icons.Rounded.Build to "Prepare game"
+                                        !hasData() -> Icons.Outlined.Description to "Choose game"
+                                        else -> Icons.Rounded.Tune to "Setup needed"
+                                    }
+                                    ExtendedFloatingActionButton(
+                                        onClick = { onPlayClick() },
+                                        icon = {
+                                            Icon(
+                                                imageVector = fabIcon,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        text = {
+                                            Text(
+                                                text = fabText,
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        },
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                     1 -> {
-                        FloatingActionButton(
-                            onClick = {
-                                if (!hasAccess()) askAccess()
-                                else pickModZipLauncher.launch(openDocIntent("*/*"))
-                            },
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Import mod ZIP")
+                        if (!isTranslating) {
+                            FloatingActionButton(
+                                onClick = {
+                                    if (!hasAccess()) askAccess()
+                                    else pickModZipLauncher.launch(openDocIntent("*/*"))
+                                },
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Import mod ZIP")
+                            }
                         }
                     }
                 }
@@ -1009,7 +1270,10 @@ class Launcher : ComponentActivity() {
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun LaunchHeroCard() {
+    private fun LaunchHeroCard(
+        onOpenGraphics: () -> Unit,
+        onOpenMods: () -> Unit
+    ) {
         val ext = LocalP5rColors.current
         val enabledMods = remember(modList) { modList.count { it.enabled } }
         val fpsLabel = if (optionValue("NX_FPS_CAP") == "60") "60 FPS" else "30 FPS"
@@ -1060,7 +1324,7 @@ class Launcher : ComponentActivity() {
                             lineTo(size.width, size.height * 0.62f)
                             close()
                         }
-                        drawPath(slash2, color = Color(0x26FFFFFF))
+                        drawPath(slash2, color = ext.heroSlashSecondary)
                     }
             ) {
                 if (coverBitmap != null) {
@@ -1094,7 +1358,7 @@ class Launcher : ComponentActivity() {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "RoyaleRecomp",
+                                text = heroGameTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                                 maxLines = 1,
@@ -1104,57 +1368,186 @@ class Launcher : ComponentActivity() {
                             Text(
                                 text = heroGameSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFFFD6DA),
+                                color = ext.heroSubtitleFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val heroState = shaderState
+                        val pillState = when (heroState) {
+                            is ShaderTranslationState.Translating -> "translating"
+                            is ShaderTranslationState.Failed -> "failed"
+                            ShaderTranslationState.Idle -> if (isReady) "ready" else "setup"
+                        }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0x2EFFFFFF)
+                            color = ext.heroBadgeBg
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                if (isReady) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                            AnimatedContent(
+                                targetState = pillState,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                label = "hero_status_pill"
+                            ) { stateKey ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    if (stateKey == "ready") {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = when (stateKey) {
+                                            "translating" -> "Translating"
+                                            "failed" -> "Failed"
+                                            "ready" -> "Ready"
+                                            else -> "Setup needed"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        maxLines = 1
                                     )
                                 }
-                                Text(
-                                    text = if (isReady) "Ready" else "Setup needed",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
                             }
                         }
                     }
-                    if (!isReady && statusMessage.isNotBlank()) {
+                    if (shaderState is ShaderTranslationState.Idle && !isReady && statusMessage.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = statusMessage,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFFE5E8),
+                            color = ext.heroStatusFg,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    val numFmt = remember { NumberFormat.getIntegerInstance() }
+                    val bottomSlotKey = when (shaderState) {
+                        is ShaderTranslationState.Translating -> "translating"
+                        is ShaderTranslationState.Failed -> "failed"
+                        ShaderTranslationState.Idle -> "chips"
+                    }
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 38.dp)
                     ) {
-                        HeroStatusChip(fpsLabel)
-                        HeroStatusChip(resLabel)
-                        if (fsrOn) HeroStatusChip("FSR 1.0")
-                        HeroStatusChip("$enabledMods ${if (enabledMods == 1) "Mod" else "Mods"}")
+                        AnimatedContent(
+                            targetState = bottomSlotKey,
+                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                            label = "hero_bottom_slot"
+                        ) { slot ->
+                            when (slot) {
+                                "translating" -> {
+                                    val st = shaderState as? ShaderTranslationState.Translating
+                                        ?: ShaderTranslationState.Translating()
+                                    val progressLabel = when {
+                                        st.phase == 2 && st.total > 0 ->
+                                            "Extracting shaders · ${numFmt.format(st.done.coerceAtMost(st.total))} / ${numFmt.format(st.total)}"
+                                        st.phase == 3 && st.total > 0 ->
+                                            "Translating shaders · ${numFmt.format(st.done.coerceAtMost(st.total))} / ${numFmt.format(st.total)}"
+                                        st.phase >= 4 -> "Finishing shaders…"
+                                        else -> "Preparing shaders…"
+                                    }
+                                    val rawTarget = if (st.total > 0 && (st.phase == 2 || st.phase == 3)) {
+                                        (st.done.toFloat() / st.total.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    val animatedProgress by animateFloatAsState(
+                                        targetValue = rawTarget,
+                                        animationSpec = tween(durationMillis = 260),
+                                        label = "shader_progress"
+                                    )
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = progressLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ext.heroStatusFg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                        )
+                                        if (st.total > 0 && (st.phase == 2 || st.phase == 3)) {
+                                            LinearProgressIndicator(
+                                                progress = { animatedProgress },
+                                                color = Color.White,
+                                                trackColor = Color.White.copy(alpha = 0.25f),
+                                                strokeCap = StrokeCap.Round,
+                                                gapSize = 0.dp,
+                                                drawStopIndicator = {},
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                color = Color.White,
+                                                trackColor = Color.White.copy(alpha = 0.25f),
+                                                strokeCap = StrokeCap.Round,
+                                                gapSize = 0.dp,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                "failed" -> {
+                                    val errMsg = (shaderState as? ShaderTranslationState.Failed)?.error
+                                        ?: "Shader translation failed"
+                                    Text(
+                                        text = errMsg,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ext.heroStatusFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                    )
+                                }
+                                else -> {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        HeroStatusChip(
+                                            text = fpsLabel,
+                                            icon = Icons.Outlined.Bolt,
+                                            onClick = onOpenGraphics
+                                        )
+                                        HeroStatusChip(
+                                            text = resLabel,
+                                            icon = Icons.Outlined.Tv,
+                                            onClick = onOpenGraphics
+                                        )
+                                        if (fsrOn) {
+                                            HeroStatusChip(
+                                                text = "FSR 1.0",
+                                                icon = Icons.Outlined.AutoAwesome,
+                                                onClick = onOpenGraphics
+                                            )
+                                        }
+                                        HeroStatusChip(
+                                            text = "$enabledMods ${if (enabledMods == 1) "Mod" else "Mods"}",
+                                            icon = Icons.Outlined.Extension,
+                                            onClick = onOpenMods
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1162,19 +1555,36 @@ class Launcher : ComponentActivity() {
     }
 
     @Composable
-    private fun HeroStatusChip(text: String) {
+    private fun HeroStatusChip(
+        text: String,
+        icon: ImageVector,
+        onClick: () -> Unit
+    ) {
+        val ext = LocalP5rColors.current
         Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = Color(0x26FFFFFF),
-            border = BorderStroke(1.dp, Color(0x3DFFFFFF))
+            onClick = onClick,
+            shape = RoundedCornerShape(50),
+            color = ext.heroChipBg,
+            border = BorderStroke(1.dp, ext.heroChipBorder)
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
         }
     }
 
@@ -1311,7 +1721,13 @@ class Launcher : ComponentActivity() {
                             ) {
                                 if (!isWide) {
                                     item(key = "home_hero") {
-                                        LaunchHeroCard()
+                                        LaunchHeroCard(
+                                            onOpenGraphics = {
+                                                onSettingsRouteChange(SettingsRoute.DISPLAY)
+                                                onSelectTab(2)
+                                            },
+                                            onOpenMods = { onSelectTab(1) }
+                                        )
                                     }
                                 }
                                 item {
@@ -1325,9 +1741,9 @@ class Launcher : ComponentActivity() {
                                         icon = Icons.Outlined.Description,
                                         title = "Game file (.nsp / .xci)",
                                         subtitle = gameSubtitle,
-                                        primaryLabel = "Change",
-                                        primaryOutlined = true,
-                                        onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
+                                        enabled = !isTranslating,
+                                        showChevron = true,
+                                        onRowClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
                                         index = 0,
                                         count = 5
                                     )
@@ -1337,9 +1753,9 @@ class Launcher : ComponentActivity() {
                                         icon = Icons.Outlined.Key,
                                         title = "Keys (prod.keys)",
                                         subtitle = keysSubtitle,
-                                        primaryLabel = "Change",
-                                        primaryOutlined = true,
-                                        onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
+                                        enabled = !isTranslating,
+                                        showChevron = true,
+                                        onRowClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
                                         index = 1,
                                         count = 5
                                     )
@@ -1349,6 +1765,7 @@ class Launcher : ComponentActivity() {
                                         icon = Icons.Outlined.Memory,
                                         title = "GPU driver",
                                         subtitle = driverSubtitle,
+                                        enabled = !isTranslating,
                                         showChevron = true,
                                         onRowClick = {
                                             onSettingsRouteChange(SettingsRoute.DATA)
@@ -1368,6 +1785,7 @@ class Launcher : ComponentActivity() {
                                         icon = Icons.Outlined.Extension,
                                         title = "Active mods",
                                         subtitle = modsSub,
+                                        enabled = !isTranslating,
                                         showChevron = true,
                                         onRowClick = { onSelectTab(1) },
                                         index = 3,
@@ -1503,7 +1921,8 @@ class Launcher : ComponentActivity() {
                             }
                         }
                     }
-                    var showOverflow by remember { mutableStateOf(false) }
+                    var selectedModForSheet by remember { mutableStateOf<ModManager.ModItem?>(null) }
+                    var pendingDeleteMod by remember { mutableStateOf<ModManager.ModItem?>(null) }
 
                     Scaffold(
                         containerColor = surfaceColor,
@@ -1513,7 +1932,7 @@ class Launcher : ComponentActivity() {
                                 title = { Text("Mods") },
                                 scrollBehavior = scrollBehavior,
                                 windowInsets = TopAppBarDefaults.windowInsets,
-                                colors = TopAppBarDefaults.largeTopAppBarColors(
+                                colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = surfaceColor,
                                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                 )
@@ -1535,7 +1954,7 @@ class Launcher : ComponentActivity() {
                                     start = 16.dp,
                                     end = endContentPadding,
                                     top = innerTopPad.calculateTopPadding() + 4.dp,
-                                    bottom = bottomContentPadding + 88.dp
+                                    bottom = bottomContentPadding + 96.dp
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier.fillMaxSize()
@@ -1578,62 +1997,29 @@ class Launcher : ComponentActivity() {
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        if (!hasAccess()) askAccess()
-                                                        else pickModZipLauncher.launch(openDocIntent("*/*"))
-                                                    },
-                                                    enabled = storageGranted && !isScanningMods,
-                                                    shape = ActionButtonShape,
-                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                                    modifier = Modifier.height(40.dp)
-                                                ) {
-                                                    Text("Import .zip", style = MaterialTheme.typography.labelLarge)
-                                                }
                                                 OutlinedButton(
                                                     onClick = { refresh() },
-                                                    enabled = storageGranted && !isScanningMods,
+                                                    enabled = storageGranted && !isScanningMods && !isTranslating,
                                                     shape = ActionButtonShape,
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                                                    modifier = Modifier.height(40.dp)
+                                                    modifier = Modifier.heightIn(min = 44.dp)
                                                 ) {
                                                     Text("Refresh", style = MaterialTheme.typography.labelLarge)
                                                 }
                                                 if (displayedMods.isNotEmpty()) {
-                                                    Spacer(Modifier.weight(1f))
                                                     val allOn = displayedEnabled == displayedMods.size
-                                                    val anyOn = displayedEnabled > 0
-                                                    Box {
-                                                        IconButton(onClick = { showOverflow = true }) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.MoreVert,
-                                                                contentDescription = "More mod actions"
-                                                            )
-                                                        }
-                                                        DropdownMenu(
-                                                            expanded = showOverflow,
-                                                            onDismissRequest = { showOverflow = false },
-                                                            shape = RoundedCornerShape(16.dp),
-                                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                                        ) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("Enable all") },
-                                                                enabled = storageGranted && !allOn,
-                                                                onClick = {
-                                                                    showOverflow = false
-                                                                    setAllMods(true)
-                                                                }
-                                                            )
-                                                            DropdownMenuItem(
-                                                                text = { Text("Disable all") },
-                                                                enabled = storageGranted && anyOn,
-                                                                onClick = {
-                                                                    showOverflow = false
-                                                                    setAllMods(false)
-                                                                }
-                                                            )
-                                                        }
+                                                    FilledTonalButton(
+                                                        onClick = { setAllMods(!allOn) },
+                                                        enabled = storageGranted && !isScanningMods && !isTranslating,
+                                                        shape = ActionButtonShape,
+                                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                                        modifier = Modifier.heightIn(min = 44.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (allOn) "Disable all" else "Enable all",
+                                                            style = MaterialTheme.typography.labelLarge
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1663,8 +2049,8 @@ class Launcher : ComponentActivity() {
                                             } else {
                                                 Modifier.animateItem()
                                             }
-                                            val dragMod = Modifier.pointerInput(mod.id, storageGranted) {
-                                                if (!storageGranted) return@pointerInput
+                                            val dragMod = Modifier.pointerInput(mod.id, storageGranted, isTranslating) {
+                                                if (!storageGranted || isTranslating) return@pointerInput
                                                 detectDragGestures(
                                                     onDragStart = {
                                                         activeDragList = modList
@@ -1696,13 +2082,14 @@ class Launcher : ComponentActivity() {
                                                 priorityRank = idx + 1,
                                                 index = idx,
                                                 count = displayedMods.size,
-                                                enabled = storageGranted,
+                                                enabled = storageGranted && !isTranslating,
                                                 warningText = warning,
                                                 canMoveUp = idx > 0,
                                                 canMoveDown = idx < displayedMods.lastIndex,
                                                 onToggle = { on -> toggleMod(mod.id, on) },
                                                 onMoveUp = { moveMod(idx, -1) },
                                                 onMoveDown = { moveMod(idx, +1) },
+                                                onOpenDetails = { selectedModForSheet = mod },
                                                 rowModifier = rowMod,
                                                 dragHandleModifier = dragMod,
                                                 isDragging = isDragging
@@ -1713,6 +2100,137 @@ class Launcher : ComponentActivity() {
                             }
                             BottomScrollFade(showBottomFade, isWide, bottomBarInset, surfaceColor, Modifier.align(Alignment.BottomCenter))
                         }
+                    }
+
+                    selectedModForSheet?.let { sheetMod ->
+                        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                        ModalBottomSheet(
+                            onDismissRequest = { selectedModForSheet = null },
+                            sheetState = sheetState,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp)
+                                    .padding(bottom = 28.dp)
+                            ) {
+                                Text(
+                                    text = sheetMod.displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                                val authorVer = buildList {
+                                    if (sheetMod.author.isNotBlank()) add("By ${sheetMod.author}")
+                                    if (sheetMod.version.isNotBlank()) {
+                                        val v = sheetMod.version.trim()
+                                        add(if (v.startsWith("v", ignoreCase = true)) v else "v$v")
+                                    }
+                                }.joinToString(" · ")
+                                if (authorVer.isNotEmpty()) {
+                                    Text(
+                                        text = authorVer,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Mod ID: ${sheetMod.id}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Internal storage/$DATA/mods/${sheetMod.id}/",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = sheetMod.summaryLine(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (sheetMod.enabled && sheetMod.conflictCount > 0) {
+                                        Text(
+                                            text = "${sheetMod.conflictCount} file ${if (sheetMod.conflictCount == 1) "conflict" else "conflicts"} with another enabled mod",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = LocalP5rColors.current.warnFg
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = {
+                                        val modToDelete = sheetMod
+                                        selectedModForSheet = null
+                                        pendingDeleteMod = modToDelete
+                                    },
+                                    enabled = storageGranted && !isScanningMods && !isTranslating,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    shape = ActionButtonShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Delete mod", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    pendingDeleteMod?.let { modToDelete ->
+                        AlertDialog(
+                            onDismissRequest = { pendingDeleteMod = null },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(28.dp),
+                            title = {
+                                Text(
+                                    text = "Delete mod?",
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Remove \"${modToDelete.displayName}\" and its files from Internal storage/$DATA/mods/${modToDelete.id}/? This cannot be undone.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        pendingDeleteMod = null
+                                        deleteMod(modToDelete)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Delete")
+                                }
+                            },
+                            dismissButton = {
+                                OutlinedButton(
+                                    onClick = { pendingDeleteMod = null },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
                     }
                 }
                 2 -> {
@@ -1739,6 +2257,10 @@ class Launcher : ComponentActivity() {
                             SettingsRoute.DATA -> "Data & Saves"
                         }
 
+                        val hasResetAction = route == SettingsRoute.DISPLAY || route == SettingsRoute.CONTROLS
+                        var showSettingsOverflow by remember(route) { mutableStateOf(false) }
+                        var confirmResetRoute by remember(route) { mutableStateOf<SettingsRoute?>(null) }
+
                         Scaffold(
                             containerColor = surfaceColor,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1748,7 +2270,7 @@ class Launcher : ComponentActivity() {
                                         title = { Text(barTitle) },
                                         scrollBehavior = scrollBehavior,
                                         windowInsets = TopAppBarDefaults.windowInsets,
-                                        colors = TopAppBarDefaults.largeTopAppBarColors(
+                                        colors = TopAppBarDefaults.topAppBarColors(
                                             containerColor = surfaceColor,
                                             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                         )
@@ -1764,9 +2286,36 @@ class Launcher : ComponentActivity() {
                                                 )
                                             }
                                         },
+                                        actions = {
+                                            if (hasResetAction) {
+                                                Box {
+                                                    IconButton(onClick = { showSettingsOverflow = true }) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.MoreVert,
+                                                            contentDescription = "More options"
+                                                        )
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = showSettingsOverflow,
+                                                        onDismissRequest = { showSettingsOverflow = false },
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    ) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Reset to defaults") },
+                                                            enabled = storageGranted,
+                                                            onClick = {
+                                                                showSettingsOverflow = false
+                                                                confirmResetRoute = route
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
                                         scrollBehavior = scrollBehavior,
                                         windowInsets = TopAppBarDefaults.windowInsets,
-                                        colors = TopAppBarDefaults.mediumTopAppBarColors(
+                                        colors = TopAppBarDefaults.topAppBarColors(
                                             containerColor = surfaceColor,
                                             scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                         )
@@ -1837,7 +2386,7 @@ class Launcher : ComponentActivity() {
                                             item(key = "settings_fsr") {
                                                 OptionSegmentedRow(
                                                     key = "NX_FSR",
-                                                    icon = Icons.Rounded.AutoAwesome,
+                                                    icon = Icons.Rounded.HighQuality,
                                                     subtitleOverride = "Upscale game output cleanly",
                                                     enabled = storageGranted,
                                                     index = 2,
@@ -2071,10 +2620,11 @@ class Launcher : ComponentActivity() {
                                                     icon = Icons.Rounded.Memory,
                                                     title = "GPU driver",
                                                     subtitle = driverSubtitle,
+                                                    enabled = !isTranslating,
                                                     primaryLabel = "Import",
                                                     onPrimaryClick = { pickDriverLauncher.launch(openDocIntent("*/*")) },
                                                     secondaryLabel = "Remove",
-                                                    secondaryEnabled = hasCustomDriver,
+                                                    secondaryEnabled = hasCustomDriver && !isTranslating,
                                                     onSecondaryClick = { removeDriver() },
                                                     index = 1,
                                                     count = 3
@@ -2098,6 +2648,50 @@ class Launcher : ComponentActivity() {
                                 }
                                 BottomScrollFade(showBottomFade, isWide, bottomBarInset, surfaceColor, Modifier.align(Alignment.BottomCenter))
                             }
+                        }
+
+                        confirmResetRoute?.let { resetTarget ->
+                            val targetLabel = if (resetTarget == SettingsRoute.DISPLAY) {
+                                "Resolution & Graphics"
+                            } else {
+                                "Touch & Six-axis motion"
+                            }
+                            AlertDialog(
+                                onDismissRequest = { confirmResetRoute = null },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(28.dp),
+                                title = {
+                                    Text(
+                                        text = "Reset $targetLabel?",
+                                        modifier = Modifier.semantics { heading() }
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = "Restore settings on this screen to their recommended defaults. Other preferences, mods, and game files will not be changed.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                confirmButton = {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            confirmResetRoute = null
+                                            resetSettingsRoute(resetTarget)
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                },
+                                dismissButton = {
+                                    OutlinedButton(
+                                        onClick = { confirmResetRoute = null },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            )
                         }
                     }
                 }
@@ -2215,6 +2809,7 @@ class Launcher : ComponentActivity() {
     }
 
     private fun onPlayClick() {
+        if (isTranslating) return
         if (!hasAccess()) {
             askAccess()
             return
@@ -2224,11 +2819,7 @@ class Launcher : ComponentActivity() {
                 !gameReadableState -> pickGameLauncher.launch(openDocIntent("*/*"))
                 !hasKeys() -> pickKeysLauncher.launch(openDocIntent("*/*", multiple = true))
                 !prepared() -> prepare()
-                openGameForRuntime() -> {
-                    save()
-                    startActivity(Intent(this, NativeActivity::class.java))
-                }
-                else -> tell("The game could not be opened", gameName())
+                prepared() -> launchGameActivity()
             }
             return
         }
@@ -2246,7 +2837,7 @@ class Launcher : ComponentActivity() {
             return
         }
         save()
-        startActivity(Intent(this, NativeActivity::class.java))
+        startActivity(gameIntent())
     }
 
     private fun refresh() {
@@ -2300,7 +2891,7 @@ class Launcher : ComponentActivity() {
             val anySaveFiles = if (access && saveDir.isDirectory) {
                 (saveDir.listFiles()?.any { it.isFile || (it.isDirectory && !(it.listFiles().isNullOrEmpty())) }) == true
             } else false
-            val metaSubtitle = if (access) {
+            val (metaTitle, metaSubtitle) = if (access) {
                 val coverFile = File(dataDir(), "hero_cover.jpg")
                 val metaFile = File(dataDir(), "game_meta.txt")
                 val curUri = gameUri()
@@ -2325,18 +2916,20 @@ class Launcher : ComponentActivity() {
                 if (metaFile.isFile && metaFile.canRead()) {
                     val m = readConfig(metaFile)
                     val t = m["title"].orEmpty().ifBlank { "Persona 5 Royal" }
-                    val p = m["publisher"].orEmpty()
-                    val v = m["version"].orEmpty()
-                    buildString {
-                        append(t)
-                        if (p.isNotEmpty()) append(" · ").append(p)
-                        if (v.isNotEmpty()) append(" v").append(v)
+                    val tid = m["title_id"].orEmpty().trim()
+                    val v = m["version"].orEmpty().trim()
+                    val sub = when {
+                        tid.isNotEmpty() -> tid
+                        v.isNotEmpty() -> "Nintendo Switch · v$v"
+                        else -> "Nintendo Switch"
                     }
-                } else "Persona 5 Royal"
-            } else "Persona 5 Royal"
+                    t to sub
+                } else "Persona 5 Royal" to "Nintendo Switch"
+            } else "Persona 5 Royal" to "Nintendo Switch"
 
             runOnUiThread {
                 if (refreshGen.get() != gen || isFinishing || isDestroyed) return@runOnUiThread
+                heroGameTitle = metaTitle
                 heroGameSubtitle = metaSubtitle
                 heroCoverTick++
                 gameReadableState = readable
@@ -2475,23 +3068,103 @@ class Launcher : ComponentActivity() {
         }.start()
     }
 
-    private fun prepare() {
-        val i = Intent(this, ImportActivity::class.java).apply {
-            putExtra(ImportActivity.EXTRA_URI, gameUri())
-            putExtra(ImportActivity.EXTRA_NAME, gameName())
+    private fun unbindImportService() {
+        if (importBound) {
+            try {
+                unbindService(importConnection)
+            } catch (_: Exception) {
+            }
+            importBound = false
         }
-        prepareLauncher.launch(i)
+        importServiceMessenger = null
+        try {
+            stopService(Intent(this, ImportService::class.java))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun killImportWorkerProcess() {
+        try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            val targetName = "$packageName:import"
+            am.runningAppProcesses?.forEach { proc ->
+                if (proc.processName == targetName) {
+                    Process.killProcess(proc.pid)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun prepare() {
+        if (isTranslating) return
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        shaderState = ShaderTranslationState.Translating(phase = 1, done = 0, total = 0)
+        updateKeepScreenOn(true)
+        val intent = Intent(this, ImportService::class.java)
+        val bound = try {
+            bindService(intent, importConnection, Context.BIND_AUTO_CREATE)
+        } catch (_: Exception) {
+            false
+        }
+        importBound = bound
+        if (!bound) {
+            updateKeepScreenOn(false)
+            shaderState = ShaderTranslationState.Failed("Could not bind shader worker")
+        }
+    }
+
+    private fun cancelShaderTranslation(refreshUi: Boolean = true) {
+        val svc = importServiceMessenger
+        if (svc != null) {
+            try {
+                svc.send(Message.obtain(null, ImportService.MSG_CANCEL))
+            } catch (_: Exception) {
+            }
+        }
+        shaderState = ShaderTranslationState.Idle
+        updateKeepScreenOn(false)
+        unbindImportService()
+        killImportWorkerProcess()
+        val work = File(cacheDir, "import")
+        val partial = File(dataDir(), "spirv.new")
+        Thread {
+            try {
+                work.deleteRecursively()
+                partial.deleteRecursively()
+            } catch (_: Exception) {
+            }
+        }.start()
+        if (refreshUi) refresh()
+    }
+
+    private fun gameIntent(): Intent = Intent(this, GameActivity::class.java).apply {
+        val uri = gameUri()
+        if (!uri.isNullOrBlank()) {
+            putExtra(GameActivity.EXTRA_GAME_URI, uri)
+            putExtra(GameActivity.EXTRA_GAME_NAME, gameName())
+            putExtra(GameActivity.EXTRA_KEYS_PATH, keysFile(this@Launcher, "prod.keys").path)
+            val tk = keysFile(this@Launcher, "title.keys")
+            if (tk.exists()) putExtra(GameActivity.EXTRA_TITLE_KEYS_PATH, tk.path)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun launchGameActivity() {
+        if (!openGameForRuntime()) {
+            tell("The game could not be opened", gameName())
+            return
+        }
+        save()
+        startActivity(gameIntent())
     }
 
     private fun openGameForRuntime(): Boolean = try {
         val uri = gameUri() ?: return false
-        val pfd = contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: return false
-        Os.setenv("NX_GAME_FD", pfd.detachFd().toString(), true)
-        Os.setenv("NX_GAME_NAME", gameName(), true)
-        Os.setenv("NX_KEYS", keysFile(this, "prod.keys").path, true)
-        val tk = keysFile(this, "title.keys")
-        if (tk.exists()) Os.setenv("NX_TITLE_KEYS", tk.path, true)
-        true
+        contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
     } catch (_: Exception) {
         false
     }
@@ -2616,7 +3289,7 @@ class Launcher : ComponentActivity() {
         val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         if (sm == null || gyro == null) {
-            motionCalStatus = "No device gyroscope found — virtual stick/touch fallback will be used"
+            motionCalStatus = "No device gyroscope found: virtual stick/touch fallback will be used"
             return
         }
         calibratingMotion = true
@@ -2661,7 +3334,7 @@ class Launcher : ComponentActivity() {
                         config["NX_MOTION_BIAS"] = bias
                         save()
                         calibratingMotion = false
-                        motionCalStatus = "Calibrated (bias $bias) — L3+R3 recenters in-game"
+                        motionCalStatus = "Calibrated (bias $bias). L3+R3 recenters in-game"
                     }
                 }
             }
@@ -2673,7 +3346,7 @@ class Launcher : ComponentActivity() {
     private fun resetMotionCalibration() {
         config.remove("NX_MOTION_BIAS")
         save()
-        motionCalStatus = "Calibration reset — L3+R3 recenters in-game"
+        motionCalStatus = "Calibration reset. L3+R3 recenters in-game"
     }
 
     private fun driverDir(): File = File(filesDir, "gpu_driver").apply { if (!exists()) mkdirs() }
@@ -2825,6 +3498,33 @@ class Launcher : ComponentActivity() {
         modList = updated
         modsModifiedSinceRun = true
         ModManager.writeManifest(updated)
+    }
+
+    private fun deleteMod(mod: ModManager.ModItem) {
+        if (!hasAccess()) {
+            askAccess()
+            return
+        }
+        busyMessage = "Deleting mod..."
+        Thread {
+            val deleted = ModManager.deleteMod(mod.id)
+            if (!deleted) {
+                runOnUiThread {
+                    busyMessage = null
+                    tell("Modloader", "Could not delete \"${mod.displayName}\".")
+                }
+                return@Thread
+            }
+            val snap = ModManager.scan()
+            ModManager.writeManifest(snap.mods)
+            runOnUiThread {
+                busyMessage = null
+                modList = snap.mods
+                modLastRun = snap.lastRun
+                modsModifiedSinceRun = true
+                notifySnack("Deleted mod: ${mod.displayName}")
+            }
+        }.start()
     }
 
     private fun importModZip(uri: Uri) {

@@ -17,7 +17,6 @@
 #endif
 
 #include "nvn_draw_state.h"
-#include "nvn_ultrawide.h"
 #include "nvn_vk.h"
 
 namespace nx::nvn::replay {
@@ -679,11 +678,6 @@ void build_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shader
     float fallback_h = g_low_3d_target ? (pe.height ? float(pe.height) : 405.0f) : 720.0f;
     float vw = g_state.has_viewport ? float(g_state.viewport[2]) : fallback_w;
     float vh = g_state.has_viewport ? float(g_state.viewport[3]) : fallback_h;
-    if (g_uw_wide && g_state.has_viewport) {  // NX_ULTRAWIDE: the viewport the shaders see is the widened one
-        int32_t x = g_state.viewport[0], w = g_state.viewport[2];
-        uw_span(x, w, UINT32_MAX);
-        vw = float(w);
-    }
     if (g_low_3d_target && g_state.has_viewport) {
         vw *= 0.75f;
         vh *= 0.75f;

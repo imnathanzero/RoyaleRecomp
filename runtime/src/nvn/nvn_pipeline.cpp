@@ -23,7 +23,6 @@
 #include <unordered_map>
 
 #include "nvn_pipeline.h"
-#include "nvn_ultrawide.h"
 #include "platform.h"
 
 namespace nx::nvn {
@@ -99,11 +98,6 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
         bool is_patched = false;
         const uint8_t* int_kinds = k != std::string(16, '\0') ? reinterpret_cast<const uint8_t*>(k.data()) : nullptr;
         std::vector<uint32_t> code = patched_spirv(s, int_kinds, unwritten, &is_patched);
-        if (s->stage == ShaderStage::Vertex && uw_on()) {  // NX_ULTRAWIDE: gl_Position.x * spec constant 0
-            std::vector<uint32_t> scaled;
-            if (patch_x_scale(code, scaled)) code.swap(scaled);
-            else log("nvn/vk: shader %s: ultrawide x scale not patched", s->hash.c_str());
-        }
         if (s->stage == ShaderStage::Vertex) clip_z_module(s, code);  // NX_CLIP_Z_PATCH (nvn_spirv_clip.cpp)
         if (const char* opt = std::getenv("NX_SPIRV_OPT"); opt || std::getenv("NX_SPIRV_TOOL")) {  // diagnostic: each module through `spirv-opt <flags>` (NX_SPIRV_OPT) or `<tool> in out` (NX_SPIRV_TOOL) first
             static int n = 0;
@@ -371,8 +365,6 @@ PipelineKey canonical_key(const PipelineKey& in);
 // can run on another thread than the one that prepared it. Never moved after prepare_graphics_pipeline.
 struct PipeBuild {
     VkPipelineShaderStageCreateInfo stages[2]{};
-    VkSpecializationInfo spec_info{};
-    float uw_x_value = 1.0f;
     uint32_t nstages = 0;
     std::vector<VkVertexInputAttributeDescription> attrs;
     std::vector<VkVertexInputBindingDescription> binds;
@@ -855,7 +847,6 @@ PipelineKey canonical_key(const PipelineKey& in) {
     k.depth_clamp = (!dc.depth_clamp_enable && in.depth_clamp && vk_features().depthClamp) ? 1 : 0;
     k.alpha_to_coverage = (!dc.alpha_to_coverage_enable && in.alpha_to_coverage) ? 1 : 0;
     k.restart = dc.primitive_restart_enable ? 0 : in.restart;
-    k.uw_x = in.uw_x;
     return k;
 }
 
@@ -866,8 +857,6 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
     B.vs_hash = key.vs ? key.vs->hash : "-", B.fs_hash = key.fs ? key.fs->hash : "-";
     std::memcpy(B.color_formats, key.color_formats, sizeof B.color_formats);
     VkPipelineShaderStageCreateInfo(&stages)[2] = B.stages;
-    VkSpecializationInfo& spec_info = B.spec_info;
-    float& uw_x_value = B.uw_x_value;
     uint32_t& nstages = B.nstages;
     uint8_t int_kinds[16] = {};
     for (uint32_t a = 0; a < key.attrib_count && a < 16; a++) int_kinds[a] = uint8_t(vertex_int_kind(key.attribs[a].format));
@@ -894,12 +883,6 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
         st.stage = VkShaderStageFlagBits(stage_bit(s->stage));
         st.module = module_of(s, s == key.vs ? int_kinds : nullptr, s == key.fs ? unwritten : 0);
         st.pName = "main";
-        if (s == key.vs && key.uw_x > 0) {  // NX_ULTRAWIDE: constant 0 of the patched vertex module
-            static VkSpecializationMapEntry entry{0, 0, sizeof(float)};
-            spec_info = {1, &entry, sizeof(float), &uw_x_value};
-            uw_x_value = key.uw_x;
-            st.pSpecializationInfo = &spec_info;
-        }
     }
 
     // Vertex input: each shader input location reads the attribute of the same index. Locations with no attribute
@@ -1079,11 +1062,10 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
     ci.layout = layout.layout;
     if (trace) {  // the fixed-function state too, to tell a driver's failing pipeline from the ones it compiles
         log("nvn/vk:   state: topology %d restart %d, %zu bindings %zu attribs, polygon %d cull %#x front %d, clamp %d "
-            "bias %d, a2c %d, clip control %d, render pass %d, uw %d",
+            "bias %d, a2c %d, clip control %d, render pass %d",
             int(ia.topology), int(ia.primitiveRestartEnable), binds.size(), attrs.size(), int(rs.polygonMode),
             unsigned(rs.cullMode), int(rs.frontFace), int(rs.depthClampEnable), int(rs.depthBiasEnable),
-            int(ms.alphaToCoverageEnable), int(vp.pNext != nullptr), int(ci.renderPass != VK_NULL_HANDLE),
-            int(key.uw_x > 0));
+            int(ms.alphaToCoverageEnable), int(vp.pNext != nullptr), int(ci.renderPass != VK_NULL_HANDLE));
         log("nvn/vk:   depth: format %d test %d write %d op %d, stencil %d (front %d/%d/%d/%d back %d/%d/%d/%d)",
             int(key.depth_format), int(ds.depthTestEnable), int(ds.depthWriteEnable), int(ds.depthCompareOp),
             int(ds.stencilTestEnable), int(ds.front.failOp), int(ds.front.passOp), int(ds.front.depthFailOp),

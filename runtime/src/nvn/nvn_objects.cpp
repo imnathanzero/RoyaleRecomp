@@ -10,7 +10,6 @@
 
 #include "nvn.h"
 #include "nvn_pipeline.h"
-#include "nvn_ultrawide.h"
 #include "platform.h"
 
 namespace nx::nvn {
@@ -302,7 +301,6 @@ void TextureInitialize(CPU& c) {  // NVNboolean (NVNtexture*, const NVNtextureBu
     t.pool = driver(c, "nvnTextureBuilderGetMemoryPool", {builder});
     t.offset = driver(c, "nvnTextureBuilderGetMemoryOffset", {builder});
     t.storage_size = texture_storage_size(c, builder);
-    uw_widen_texture(t);  // NX_ULTRAWIDE: screen-sized render targets get the display's width
     // NX_TRACE_TEX_CALLER=<w>x<h>: the guest call chain of every texture made at that size (who sizes the targets).
     if (static const char* e = std::getenv("NX_TRACE_TEX_CALLER"); e) {
         static unsigned tw = 0, th = 0;

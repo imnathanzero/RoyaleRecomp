@@ -24,7 +24,6 @@
 
 #include "diagnostics.h"
 #include "nvn.h"
-#include "nvn_ultrawide.h"
 #include "platform.h"
 #include "kernel.h"
 
@@ -656,8 +655,6 @@ void QueuePresentTexture(CPU& c) {
     video_cadence(work_from);
     av_sync(work_from);
     diag::tick(work_from);
-    uw_scan(n);
-    uw_cameras(n);
     tl("present<", n);
     if (g_tl_from != UINT64_MAX && n == g_tl_from + 8) {
         uint64_t cnt = std::min<uint64_t>(g_tl_n.load(), 2048), t0 = g_tl[0].ns;
@@ -674,7 +671,6 @@ void QueuePresentTexture(CPU& c) {
 void WindowSetCrop(CPU& c) {
     if (auto* w = get<Window>(c.x[0])) {
         int32_t v[4] = {int32_t(c.x[1]), int32_t(c.x[2]), int32_t(c.x[3]), int32_t(c.x[4])};
-        uw_crop(v);  // NX_ULTRAWIDE
         if (std::memcmp(v, w->crop, sizeof v) != 0) {
             static int logged = 0;
             if (logged++ < 20) log("nvn: window crop %d,%d %dx%d", v[0], v[1], v[2], v[3]);

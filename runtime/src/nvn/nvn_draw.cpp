@@ -13,7 +13,6 @@
 #include <set>
 
 #include "nvn_draw_state.h"
-#include "nvn_ultrawide.h"
 #include "platform.h"
 
 namespace nx::nvn {
@@ -626,12 +625,6 @@ struct SnapFsBeforeConfig {
     uint64_t from = 0;
     bool active = false;
 };
-struct UwTraceConfig {
-    const char* env = nullptr;
-    uint64_t from = 0;
-    uint64_t count = 0;
-    bool active = false;
-};
 struct SnapFsConfig {
     std::string str;
     uint64_t from = 0;
@@ -654,9 +647,6 @@ static bool s_dump_draw_textures_said = false;
 static bool s_targets_memcmp = false;
 static int s_keep_hud_alpha = 0;
 static bool s_prim_restart_on = true;
-static bool s_uw_cam_patch = true;
-static bool s_uw_ui_learn = false;
-static UwTraceConfig s_uw_trace;
 static int s_exp3d = 0;
 static SnapFsConfig s_snap_fs;
 static int s_snap_fs_count = 0;
@@ -680,14 +670,6 @@ void init_draw_env_once() {
         s_keep_hud_alpha = 0;
     }
     s_prim_restart_on = !(std::getenv("NX_PRIM_RESTART") && std::getenv("NX_PRIM_RESTART")[0] == '0');
-    s_uw_cam_patch = !(std::getenv("NX_UW_CAMERA") && std::getenv("NX_UW_CAMERA")[0] == '0');
-    if (const char* e = std::getenv("NX_UW_UI")) {
-        s_uw_ui_learn = std::strcmp(e, "learn") == 0;
-    }
-    s_uw_trace.env = std::getenv("NX_UW_TRACE");
-    if (s_uw_trace.env && std::sscanf(s_uw_trace.env, "%lu:%lu", &s_uw_trace.from, &s_uw_trace.count) == 2) {
-        s_uw_trace.active = true;
-    }
     if (const char* e = std::getenv("NX_EXP_3D")) {
         s_exp3d = std::strcmp(e, "scissor") == 0 ? 1 : std::strcmp(e, "tri") == 0 ? 2 : std::strcmp(e, "small") == 0 ? 3 : 0;
     }
@@ -722,7 +704,6 @@ static thread_local std::vector<const ShaderInfo*> s_swapped_shaders;
 
 static thread_local uint64_t s_cached_target_c0 = UINT64_MAX, s_cached_target_depth = UINT64_MAX;
 static thread_local uint32_t s_cached_target_color_count = UINT32_MAX;
-static thread_local bool s_cached_uw_wide = false;
 static thread_local bool s_cached_hud_target = false;
 static thread_local bool s_cached_shadow_target = false;
 static thread_local bool s_cached_low_3d_target = false;
@@ -1118,17 +1099,11 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         s_cached_target_color_count = t.color_count;
         s_cached_formats_valid = false;
 
-        s_cached_uw_wide = false;
-        if (uw_on()) {
-            GpuImage* wi = t.color_count && t.colors[0] ? image_of(t.colors[0]) : (t.depth ? image_of(t.depth) : nullptr);
-            s_cached_uw_wide = wi && wi->uw;
-        }
         GpuImage* hi = t.color_count && t.colors[0] ? image_of(t.colors[0]) : (t.depth ? image_of(t.depth) : nullptr);
         s_cached_hud_target = hi && hi->hud;
         s_cached_shadow_target = depth_only(t) && t.depth && image_of(t.depth) && image_of(t.depth)->shadow;
         s_cached_low_3d_target = hi && hi->low_3d;
     }
-    g_uw_wide = s_cached_uw_wide;
     g_hud_target = s_cached_hud_target;
     g_shadow_target = s_cached_shadow_target;
     g_low_3d_target = s_cached_low_3d_target;
@@ -1206,7 +1181,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }
 
     const bool tex_empty = g_textures.bindings.empty();
-    if (!uw_on() && !live_flags()) {
+    if (!live_flags()) {
         for (int i = 0; i < 4; i++) {
             const PipeMru& e = s_pipe_mru[i];
             if (e.pipeline != VK_NULL_HANDLE &&
@@ -1247,48 +1222,6 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         std::copy_n(s_cached_color_formats, std::min<uint32_t>(tt.color_count, 8), key.color_formats);
         key.ufloat_colors = s_cached_ufloat_colors;
         key.depth_format = s_cached_depth_format;
-        // NX_ULTRAWIDE. The world is widened by the camera aspect patch (nvn_ultrawide.cpp), so only the 16:9 UI is
-        // squeezed by 1/k (centred safe area). The UI is drawn into small BGRA8 layer targets (430x180 for the HUD, never
-        // widened) and composited into the scene target by a quad: the vertex shaders seen drawing into such layer targets
-        // are the "UI" ones, and a UI quad into a widened target that does not sample a widened texture is squeezed.
-        // NX_UW_CAMERA=0 (no camera patch): every geometry draw is squeezed, a world-and-UI shrink.
-        if (uw_on() && s_uw_cam_patch && !g_uw_wide && t.color_count && t.colors[0]) {
-            const Texture* lt = get<Texture>(t.colors[0]);
-            if (lt && lt->format == 0x25 && (lt->flags & 8)) uw_ui_vertex_shader(vs);
-        }
-        // NX_UW_UI=learn: only the vertex shaders learned above; default: every draw without depth test (screen-space UI).
-        const bool ui_pick = !s_uw_cam_patch || (s_uw_ui_learn ? uw_is_ui_vertex_shader(vs) : !g_state.depth.depth_test);
-        if (g_uw_wide && uw_vs_scaled(vs) && ui_pick) {
-            // A short draw (a triangle or a quad) that samples a widened render target is a screen-space pass (post
-            // chain, composite): it already covers the widened target.
-            bool samples_wide = false;
-            const uint64_t count = indexed ? uint64_t(c.i[0]) : uint64_t(c.i[1]);
-            if (count <= 6)
-                for (const ResolvedTexture& r : g_textures.resolved)
-                    if (r.texture)
-                        if (GpuImage* si = image_of(r.texture); si && si->uw) samples_wide = true;
-            if (!samples_wide) key.uw_x = 1.0f / uw_factor();
-        }
-        if (uw_on() && __builtin_expect(s_uw_trace.active, 0)) {  // NX_UW_TRACE=<first draw>:<count>: draws (wide = a widened target)
-            if (g_stats.total >= s_uw_trace.from && g_stats.total < s_uw_trace.from + s_uw_trace.count) {
-                GpuImage* wi = t.color_count && t.colors[0] ? image_of(t.colors[0]) : nullptr;
-                const Texture* tx = t.color_count && t.colors[0] ? get<Texture>(t.colors[0]) : nullptr;
-                std::string smp;
-                for (const ResolvedTexture& r : g_textures.resolved) {
-                    GpuImage* si = r.texture ? image_of(r.texture) : nullptr;
-                    char bb[48];
-                    const Texture* st = r.texture ? get<Texture>(r.texture) : nullptr;
-                    std::snprintf(bb, sizeof bb, " %ux%u%s(f%x,fmt%x,%llx)", si ? si->width : 0, si ? si->height : 0, si && si->uw ? "w" : "", st ? st->flags : 0, st ? st->format : 0, (unsigned long long)r.texture);
-                    smp += bb;
-                }
-                log("uwsamples:%s", smp.c_str());
-                log("uwdraw %llu vs %s fs %s %s count %d tgt %ux%u fl %x fmt %x wide %d scaled %d dt %d dw %d bl %d vp %d %d %d %d", (unsigned long long)g_stats.total,
-                    vs->hash.c_str(), fs ? fs->hash.c_str() : "-", indexed ? "idx" : "arr", indexed ? c.i[0] : c.i[1],
-                    wi ? wi->width : 0, wi ? wi->height : 0, tx ? tx->flags : 0, wi ? wi->nvn_format : 0, g_uw_wide ? 1 : 0, key.uw_x > 0 ? 1 : 0,
-                    g_state.depth.depth_test, g_state.depth.depth_write, g_state.color.blend_enable[0],
-                    g_state.viewport[0], g_state.viewport[1], g_state.viewport[2], g_state.viewport[3]);
-            }
-        }
         VkPipeline found = VK_NULL_HANDLE;
         for (size_t i = 0; i < s_mru_count; i++) {
             uint8_t idx = s_mru_order[i];
@@ -1339,7 +1272,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
                 s_mru_order[0] = insert_idx;
             }
         }
-        if (pipeline != VK_NULL_HANDLE && !uw_on() && !live_flags()) {
+        if (pipeline != VK_NULL_HANDLE && !live_flags()) {
             for (int j = 3; j > 0; j--) s_pipe_mru[j] = s_pipe_mru[j - 1];
             s_pipe_mru[0] = {vs, fs, eff_mode, replay::g_pipeline_state_version, layout.layout, indexed, tex_empty, pipeline};
         }
@@ -1376,18 +1309,6 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     if (g_state.has_scissor)
         sc = {{std::max(0, g_state.scissor[0]), std::max(0, g_state.scissor[1])},
               {uint32_t(std::max(0, g_state.scissor[2])), uint32_t(std::max(0, g_state.scissor[3]))}};
-    if (g_uw_wide) {  // NX_ULTRAWIDE: the guest's 16:9 pixel spans, widened
-        if (g_state.has_viewport) {
-            int32_t x = int32_t(vp.x), w = int32_t(vp.width);
-            uw_span(x, w, g_pass_extent.width);
-            vp.x = float(x), vp.width = float(w);
-        }
-        if (g_state.has_scissor) {
-            int32_t x = sc.offset.x, w = int32_t(sc.extent.width);
-            uw_span(x, w, g_pass_extent.width);
-            sc.offset.x = x, sc.extent.width = uint32_t(w);
-        }
-    }
     if (g_hud_target) {  // NX_HUD_1080: the guest's 1280x720 pixels, 3/2 (or 5/4) each
         const float k = hud_scale();
         if (g_state.has_viewport) vp.x *= k, vp.y *= k, vp.width *= k, vp.height *= k;

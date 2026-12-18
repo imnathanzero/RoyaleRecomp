@@ -246,6 +246,21 @@ class UiAuditTests {
             val snap4 = ModManager.scan(tempRoot)
             val swMod = snap4.mods.first { it.id == "AemulusSwitchOutput" }
             assertEquals(2, swMod.looseCpkFiles)
+
+            // Conflict detection: two enabled mods touching the same CPK path flag conflictCount = 1
+            val modX = File(tempRoot, "mods/ConflictA/FIELD/DATA")
+            val modY = File(tempRoot, "mods/ConflictB/FIELD/DATA")
+            modX.mkdirs()
+            modY.mkdirs()
+            File(modX, "TEST_CONFLICT.BIN").writeBytes(byteArrayOf(1, 2))
+            File(modY, "TEST_CONFLICT.BIN").writeBytes(byteArrayOf(3, 4))
+            val snap5 = ModManager.scan(tempRoot)
+            assertEquals(1, snap5.mods.first { it.id == "ConflictA" }.conflictCount)
+            assertEquals(1, snap5.mods.first { it.id == "ConflictB" }.conflictCount)
+            val disabledB = ModManager.setEnabled(snap5.mods, "ConflictB", false)
+            assertTrue(ModManager.writeManifest(disabledB, tempRoot))
+            val snap6 = ModManager.scan(tempRoot)
+            assertEquals(0, snap6.mods.first { it.id == "ConflictA" }.conflictCount)
         } finally {
             tempRoot.deleteRecursively()
         }

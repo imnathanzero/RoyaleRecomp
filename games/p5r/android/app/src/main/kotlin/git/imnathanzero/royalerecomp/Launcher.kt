@@ -298,6 +298,18 @@ class Launcher : ComponentActivity() {
             0, isSwitch = true, switchOnValue = "1"
         ),
         OptionDef(
+            "NX_ULTRAWIDE", "Ultrawide (aspect fit)",
+            listOf("0", "1"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Widen 16:9 rendering to fill wide screens"
+        ),
+        OptionDef(
+            "NX_P5R_DIST_CULL", "Distance culling",
+            listOf("0", "1"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Skip distant off-screen 3D meshes for extra FPS"
+        ),
+        OptionDef(
             "NX_FSR", "Super resolution (FSR 1.0)",
             listOf("0", "1"), listOf("Off", "On"),
             0, isSwitch = true, switchOnValue = "1"
@@ -1633,7 +1645,12 @@ class Launcher : ComponentActivity() {
                                     displayedMods.forEachIndexed { idx, mod ->
                                         item(key = "mod_${mod.id}") {
                                             val isDragging = draggingId == mod.id
-                                            val warning = if (storageGranted && mod.totalModFiles == 0) "Empty" else null
+                                            val warning = when {
+                                                storageGranted && mod.totalModFiles == 0 -> "Empty"
+                                                mod.enabled && mod.conflictCount > 0 ->
+                                                    "${mod.conflictCount} ${if (mod.conflictCount == 1) "conflict" else "conflicts"}"
+                                                else -> null
+                                            }
                                             val rowMod = if (isDragging) {
                                                 Modifier
                                                     .zIndex(1f)
@@ -1931,16 +1948,22 @@ class Launcher : ComponentActivity() {
                                             }
                                             item { SectionHeader("Effects & Performance") }
                                             item(key = "sub_stretch") {
-                                                OptionSegmentedRow("NX_STRETCH", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 4)
+                                                OptionSegmentedRow("NX_STRETCH", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 6)
+                                            }
+                                            item(key = "sub_ultrawide") {
+                                                OptionSegmentedRow("NX_ULTRAWIDE", Icons.Rounded.AspectRatio, enabled = storageGranted, index = 1, count = 6)
+                                            }
+                                            item(key = "sub_dist_cull") {
+                                                OptionSegmentedRow("NX_P5R_DIST_CULL", Icons.Rounded.Tune, enabled = storageGranted, index = 2, count = 6)
                                             }
                                             item(key = "sub_crowd") {
-                                                OptionSegmentedRow("NX_NO_CROWD", Icons.Rounded.Groups, enabled = storageGranted, index = 1, count = 4)
+                                                OptionSegmentedRow("NX_NO_CROWD", Icons.Rounded.Groups, enabled = storageGranted, index = 3, count = 6)
                                             }
                                             item(key = "sub_bloom") {
-                                                OptionSegmentedRow("NX_DISABLE_BLOOM", Icons.Rounded.WbSunny, enabled = storageGranted, index = 2, count = 4)
+                                                OptionSegmentedRow("NX_DISABLE_BLOOM", Icons.Rounded.WbSunny, enabled = storageGranted, index = 4, count = 6)
                                             }
                                             item(key = "sub_show_fps") {
-                                                OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 3, count = 4)
+                                                OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 5, count = 6)
                                             }
                                         }
                                         SettingsRoute.CONTROLS -> {

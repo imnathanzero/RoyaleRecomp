@@ -59,7 +59,8 @@ object ModManager {
         val looseCpkFiles: Int,
         val romfsFiles: Int,
         val exefsPatches: Int,
-        val verifiedLoadedLastRun: Boolean
+        val verifiedLoadedLastRun: Boolean,
+        val conflictCount: Int = 0
     ) {
         val totalModFiles: Int get() = looseCpkFiles + romfsFiles + exefsPatches
 
@@ -148,7 +149,73 @@ object ModManager {
             items.add(inspectPackage(id, dir, defaultEnabled, lastRun?.loadedIds?.contains(id) == true))
         }
 
-        return ScanSnapshot(items, lastRun, modifiedAfter)
+        val withConflicts = applyConflicts(items, onDisk)
+        return ScanSnapshot(withConflicts, lastRun, modifiedAfter)
+    }
+
+    private fun applyConflicts(items: List<ModItem>, onDisk: Map<String, File>): List<ModItem> {
+        val enabledItems = items.filter { it.enabled && it.totalModFiles > 0 }
+        if (enabledItems.size < 2) return items
+        val modPaths = HashMap<String, Set<String>>(enabledItems.size)
+        val pathRefCount = HashMap<String, Int>()
+        for (m in enabledItems) {
+            val dir = onDisk[m.id] ?: continue
+            val paths = collectNormalizedModPaths(dir)
+            modPaths[m.id] = paths
+            for (p in paths) {
+                pathRefCount[p] = (pathRefCount[p] ?: 0) + 1
+            }
+        }
+        return items.map { m ->
+            if (!m.enabled) m
+            else {
+                val paths = modPaths[m.id] ?: emptySet()
+                val conflicts = paths.count { (pathRefCount[it] ?: 0) > 1 }
+                if (conflicts == m.conflictCount) m else m.copy(conflictCount = conflicts)
+            }
+        }
+    }
+
+    private fun collectNormalizedModPaths(modDir: File): Set<String> {
+        val out = HashSet<String>()
+        fun addRelTree(base: File, prefix: String) {
+            val stack = ArrayDeque<Pair<File, String>>()
+            stack.add(base to prefix)
+            while (stack.isNotEmpty()) {
+                val (cur, pfx) = stack.removeLast()
+                for (f in (cur.listFiles() ?: emptyArray())) {
+                    if (f.name.startsWith(".")) continue
+                    val next = if (pfx.isEmpty()) f.name.uppercase(Locale.ROOT) else "$pfx/${f.name.uppercase(Locale.ROOT)}"
+                    if (f.isDirectory) {
+                        stack.add(f to next)
+                    } else if (f.isFile && !METADATA_FILES.contains(f.name.uppercase(Locale.ROOT))) {
+                        out.add(next)
+                    }
+                }
+            }
+        }
+        for (child in (modDir.listFiles() ?: emptyArray())) {
+            if (!child.isDirectory || child.name.startsWith(".")) continue
+            val lo = child.name.lowercase(Locale.ROOT)
+            val up = child.name.uppercase(Locale.ROOT)
+            when {
+                lo == "p5r" -> {
+                    val bind = File(child, "bind")
+                    if (bind.isDirectory) addRelTree(bind, "")
+                }
+                lo == "romfs" -> {
+                    for (rk in (child.listFiles() ?: emptyArray())) {
+                        if (!rk.isDirectory || rk.name.startsWith(".")) continue
+                        val rup = rk.name.uppercase(Locale.ROOT)
+                        if (CPK_BIND_ROOTS.contains(rup) || P5R_ASSET_DIRS.contains(rup)) {
+                            addRelTree(rk, rup)
+                        }
+                    }
+                }
+                CPK_BIND_ROOTS.contains(up) || P5R_ASSET_DIRS.contains(up) -> addRelTree(child, up)
+            }
+        }
+        return out
     }
 
     fun readManifestEntries(manifest: File): List<Pair<String, Boolean>> {

@@ -1,14 +1,19 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// One quad per circle (instance = circle), the ring included: upright uv in, host clip space out.
+// One quad per circle (instance = shape) or pixel-snapped rounded FPS pill (s.z < 0): upright uv in, host clip space out.
 #include "overlay.glsl"
 layout(location = 0) out vec2 up;
 layout(location = 1) flat out int index;
 void main() {
     vec4 s = ov.shape[gl_InstanceIndex];
     vec2 corner = vec2(float(gl_VertexIndex & 1), float(gl_VertexIndex >> 1)) * 2.0 - 1.0;
-    float r = s.z + 0.006;
-    up = s.xy + corner * vec2(r / p.off.w, r);
+    if (s.z < 0.0) {
+        vec2 px = ov.fps_rect.xy + corner * (ov.fps_rect.zw + vec2(3.0));
+        up = px / ov.fps_meta.xy;
+    } else {
+        float r = s.z + 0.006;
+        up = s.xy + corner * vec2(r / p.off.w, r);
+    }
     // up = R * uv + off with R a quarter turn or a flip: uv = transpose(R) * (up - off).
     vec2 uv = transpose(mat2(p.rot.xy, p.rot.zw)) * (up - p.off.xy);
     index = gl_InstanceIndex;

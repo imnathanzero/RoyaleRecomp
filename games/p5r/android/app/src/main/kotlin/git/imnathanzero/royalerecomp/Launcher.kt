@@ -448,6 +448,9 @@ class Launcher : ComponentActivity() {
     private var showSaveImportDialog by mutableStateOf(false)
     private var otaState by mutableStateOf<OtaState>(OtaState.Idle)
     private var pendingOtaDialog by mutableStateOf<OtaReleaseInfo?>(null)
+    private var heroGameSubtitle by mutableStateOf("Persona 5 Royal")
+    private var heroCoverTick by mutableStateOf(0)
+    private var controlExtractUri by mutableStateOf<String?>(null)
 
     private fun appVersionName(): String {
         return try {
@@ -1000,8 +1003,9 @@ class Launcher : ComponentActivity() {
         val fpsLabel = if (optionValue("NX_FPS_CAP") == "60") "60 FPS" else "30 FPS"
         val resLabel = optionLabel("RESOLUTION")
         val fsrOn = optionMap["NX_FSR"]?.isOn(picks["NX_FSR"] ?: 0) ?: false
-        val coverBitmap = remember {
+        val coverBitmap = remember(heroCoverTick) {
             listOf(
+                File(dataDir(), "hero_cover.jpg"),
                 File(filesDir, "hero_cover.jpg"),
                 File(filesDir, "hero_cover.png"),
                 File(dataDir(), "cover.jpg"),
@@ -1086,7 +1090,7 @@ class Launcher : ComponentActivity() {
                                 modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = "Persona 5 Royal",
+                                text = heroGameSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFFFFD6DA),
                                 maxLines = 1,
@@ -2273,9 +2277,45 @@ class Launcher : ComponentActivity() {
             val anySaveFiles = if (access && saveDir.isDirectory) {
                 (saveDir.listFiles()?.any { it.isFile || (it.isDirectory && !(it.listFiles().isNullOrEmpty())) }) == true
             } else false
+            val metaSubtitle = if (access) {
+                val coverFile = File(dataDir(), "hero_cover.jpg")
+                val metaFile = File(dataDir(), "game_meta.txt")
+                val curUri = gameUri()
+                if (readable && hasKeys() && curUri != null &&
+                    (!coverFile.isFile || !metaFile.isFile) && controlExtractUri != curUri
+                ) {
+                    controlExtractUri = curUri
+                    try {
+                        contentResolver.openFileDescriptor(Uri.parse(curUri), "r")?.use { pfd ->
+                            val tk = keysFile(this, "title.keys")
+                            Importer.extractControl(
+                                pfd.fd,
+                                gameName(),
+                                keysFile(this, "prod.keys").absolutePath,
+                                if (tk.length() > 0) tk.absolutePath else "",
+                                dataDir().absolutePath
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                if (metaFile.isFile && metaFile.canRead()) {
+                    val m = readConfig(metaFile)
+                    val t = m["title"].orEmpty().ifBlank { "Persona 5 Royal" }
+                    val p = m["publisher"].orEmpty()
+                    val v = m["version"].orEmpty()
+                    buildString {
+                        append(t)
+                        if (p.isNotEmpty()) append(" · ").append(p)
+                        if (v.isNotEmpty()) append(" v").append(v)
+                    }
+                } else "Persona 5 Royal"
+            } else "Persona 5 Royal"
 
             runOnUiThread {
                 if (refreshGen.get() != gen || isFinishing || isDestroyed) return@runOnUiThread
+                heroGameSubtitle = metaSubtitle
+                heroCoverTick++
                 gameReadableState = readable
                 hasSaves = anySaveFiles
                 isScanningMods = false

@@ -1688,6 +1688,138 @@ std::unique_ptr<GameImage> GameImage::open(const std::vector<InputFile>& inputs,
     return nullptr;
 }
 
+bool GameImage::read_control(const std::vector<InputFile>& inputs, uint64_t title_id, ControlData& out, std::string& error) {
+    out = {};
+    try {
+        Keys keys;
+        bool have_prod = false;
+        struct Cont {
+            Storage* st;
+            std::string name;
+            bool xci;
+        };
+        std::vector<std::unique_ptr<FdStorage>> owned;
+        std::vector<Cont> conts;
+        for (const InputFile& in : inputs) {
+            if (in.fd < 0) continue;
+            std::string n = lower(in.name);
+            if (n == "prod.keys" || ends_with(n, "/prod.keys")) {
+                FdStorage s(in.fd, in.name);
+                keys.load_prod(read_small(s, 1 << 20));
+                have_prod = true;
+            } else if (n == "title.keys" || ends_with(n, "/title.keys")) {
+                FdStorage s(in.fd, in.name);
+                keys.load_title(read_small(s, 4 << 20));
+            } else if (ends_with(n, ".nsp") || ends_with(n, ".xci") || n.find(".xc") != std::string::npos) {
+                auto s = std::make_unique<FdStorage>(in.fd, in.name);
+                uint8_t h[0x104]{};
+                if (s->size >= sizeof h) s->read(0, h, sizeof h);
+                bool xci = std::memcmp(h + 0x100, "HEAD", 4) == 0;
+                conts.push_back({s.get(), in.name, xci});
+                owned.push_back(std::move(s));
+            }
+        }
+        if (!have_prod || conts.empty()) return false;
+        uint8_t hk[32];
+        if (!keys.header_key(hk)) return false;
+
+        struct Ent {
+            Storage* st;
+            std::string name;
+            uint64_t off, size;
+        };
+        std::vector<Ent> ents;
+        std::map<std::string, Ticket> tickets;
+        for (const Cont& c : conts) {
+            std::vector<ContEntry> fl = c.xci ? read_xci(c.st, c.name, nullptr) : read_pfs(c.st, 0, false, c.name);
+            for (const ContEntry& f : fl) {
+                ents.push_back({c.st, f.name, f.off, f.size});
+                if (!ends_with(lower(f.name), ".tik") || f.size < 0x2C0) continue;
+                uint8_t t[0x2C0];
+                c.st->read(f.off, t, sizeof t);
+                if (rd32(t) != 0x10004) continue;
+                Ticket tk;
+                std::memcpy(tk.enc_key, t + 0x180, 16);
+                tk.type = t[0x281];
+                tickets[hex(t + 0x2A0, 16)] = tk;
+                secure_zero(t, sizeof t);
+            }
+        }
+
+        uint64_t app = title_id & ~0xFFFull;
+        std::unique_ptr<Nca> ctrl;
+        for (const Ent& e : ents) {
+            if (!ends_with(lower(e.name), ".nca")) continue;
+            auto nca = open_nca(e.st, e.off, e.size, e.name, keys, hk, tickets);
+            if (!nca || nca->content_type != 2 || !nca->key_ok) continue;
+            if (app && (nca->title_id & ~0xFFFull) != app) continue;
+            ctrl = std::move(nca);
+            break;
+        }
+        secure_zero(hk, sizeof hk);
+        if (!ctrl) return false;
+
+        int sec = -1;
+        for (int i = 0; i < 4 && sec < 0; i++)
+            if (ctrl->sec[i].present && ctrl->sec[i].partition() == 0) sec = i;
+        if (sec < 0) return false;
+
+        Storage* raw = plain_section(*ctrl, sec);
+        const uint8_t* iv = ctrl->sec[sec].fs + 0x8;
+        if (rd32(iv) != 0x43465649) return false;
+        uint32_t levels = rd32(iv + 0xC);
+        if (levels < 2 || levels > 7) return false;
+        const uint8_t* lv = iv + 0x10 + 0x18 * (levels - 2);
+        uint64_t lv_off = rd64(lv), lv_size = rd64(lv + 8);
+        if (lv_off + lv_size > ctrl->sec[sec].size) return false;
+
+        uint8_t rh[0x50];
+        raw->read(lv_off, rh, sizeof rh);
+        uint64_t dir_off = rd64(rh + 0x18), dir_size = rd64(rh + 0x20), file_off = rd64(rh + 0x38), file_size = rd64(rh + 0x40);
+        uint64_t data_off = rd64(rh + 0x48);
+        if (rd64(rh) != 0x50 || dir_size > (16u << 20) || file_size > (16u << 20) ||
+            dir_off + dir_size > lv_size || file_off + file_size > lv_size)
+            return false;
+
+        std::vector<uint8_t> dirs(dir_size), filet(file_size);
+        raw->read(lv_off + dir_off, dirs.data(), dirs.size());
+        raw->read(lv_off + file_off, filet.data(), filet.size());
+        std::vector<RomfsFile> rf;
+        std::vector<std::string> rd;
+        walk_romfs(dirs, filet, 0, "", rf, rd, 0);
+
+        const RomfsFile* nacp = nullptr;
+        const RomfsFile* icon = nullptr;
+        for (const RomfsFile& f : rf) {
+            if (f.path == "control.nacp") nacp = &f;
+            else if (f.path == "icon_AmericanEnglish.dat") icon = &f;
+            else if (!icon && f.path.rfind("icon_", 0) == 0 && ends_with(f.path, ".dat")) icon = &f;
+        }
+        if (nacp && nacp->size >= 0x3070 && data_off + nacp->off + nacp->size <= lv_size) {
+            std::vector<uint8_t> buf(size_t(nacp->size));
+            raw->read(lv_off + data_off + nacp->off, buf.data(), buf.size());
+            auto cstr = [&](size_t off, size_t max_len) {
+                size_t len = 0;
+                while (len < max_len && off + len < buf.size() && buf[off + len] != 0) len++;
+                return std::string(reinterpret_cast<const char*>(buf.data() + off), len);
+            };
+            out.title = cstr(0x0, 0x200);
+            out.publisher = cstr(0x200, 0x100);
+            out.version = cstr(0x3060, 0x10);
+        }
+        if (icon && icon->size > 0 && icon->size <= (8u << 20) && data_off + icon->off + icon->size <= lv_size) {
+            out.icon_jpeg.resize(size_t(icon->size));
+            raw->read(lv_off + data_off + icon->off, out.icon_jpeg.data(), out.icon_jpeg.size());
+        }
+        return !out.title.empty() || !out.icon_jpeg.empty();
+    } catch (const Fail& e) {
+        error = e.what();
+    } catch (const std::bad_alloc&) {
+        error = "out of memory";
+    }
+    return false;
+}
+
 bool nso_to_flat_image(const std::vector<uint8_t>& nso, std::vector<uint8_t>& out, std::string& error) {
     try {
         out = nso_to_flat(nso, "NSO");

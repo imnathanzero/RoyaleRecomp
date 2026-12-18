@@ -92,6 +92,41 @@ int fail(const std::string& e) {
     return 1;
 }
 
+bool extract_control_to_dir(int nsp_fd, const std::string& nsp_name, const std::string& keys,
+                            const std::string& title_keys, const std::string& data_dir,
+                            const std::string& tid_override) {
+    std::vector<nxi::InputFile> cin;
+    cin.push_back({nsp_name, nsp_fd});
+    int ckfd = open(keys.c_str(), O_RDONLY | O_CLOEXEC);
+    if (ckfd >= 0) cin.push_back({"prod.keys", ckfd});
+    int ctfd = title_keys.empty() ? -1 : open(title_keys.c_str(), O_RDONLY | O_CLOEXEC);
+    if (ctfd >= 0) cin.push_back({"title.keys", ctfd});
+    nxi::ControlData ctrl;
+    std::string cerr;
+    bool ok = nxi::GameImage::read_control(cin, 0, ctrl, cerr);
+    if (ckfd >= 0) close(ckfd);
+    if (ctfd >= 0) close(ctfd);
+    if (!ok) return false;
+    bool wrote = false;
+    if (!ctrl.icon_jpeg.empty()) {
+        if (FILE* jf = std::fopen((data_dir + "/hero_cover.jpg").c_str(), "wb")) {
+            std::fwrite(ctrl.icon_jpeg.data(), 1, ctrl.icon_jpeg.size(), jf);
+            std::fclose(jf);
+            wrote = true;
+        }
+    }
+    if (!ctrl.title.empty() || !ctrl.version.empty()) {
+        if (FILE* mf = std::fopen((data_dir + "/game_meta.txt").c_str(), "w")) {
+            std::fprintf(mf, "title=%s\npublisher=%s\nversion=%s\ntitle_id=%s\n",
+                         ctrl.title.c_str(), ctrl.publisher.c_str(), ctrl.version.c_str(),
+                         tid_override.c_str());
+            std::fclose(mf);
+            wrote = true;
+        }
+    }
+    return wrote;
+}
+
 int run(int nsp_fd, const std::string& nsp_name, const std::string& keys, const std::string& title_keys,
         const std::string& data_dir, const std::string& work_dir, int jobs) {
     g_phase = 1, g_done = 0, g_total = 0;
@@ -117,6 +152,36 @@ int run(int nsp_fd, const std::string& nsp_name, const std::string& keys, const 
     for (int i = 0; i < 8; i++) std::snprintf(id + 2 * i, 3, "%02X", main_it->second[0x40 + i]);
     if (!is_supported_build(id)) {
         // Log warning for updates/custom builds instead of blocking
+    }
+
+    // Fast-path: if spirv/ already holds a complete translation for this exact Build ID, reuse it
+    {
+        const std::string out = data_dir + "/spirv";
+        struct stat rstat{};
+        if (stat((out + "/results.tsv").c_str(), &rstat) == 0 && rstat.st_size > 0) {
+            if (FILE* imp = std::fopen((out + "/import.txt").c_str(), "r")) {
+                char l1[512]{}, l2[128]{}, l3[128]{};
+                bool got1 = std::fgets(l1, sizeof l1, imp) != nullptr;
+                bool got2 = std::fgets(l2, sizeof l2, imp) != nullptr;
+                bool got3 = std::fgets(l3, sizeof l3, imp) != nullptr;
+                std::fclose(imp);
+                auto trim_nl = [](char* s) {
+                    size_t n = std::strlen(s);
+                    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = '\0';
+                };
+                trim_nl(l2);
+                trim_nl(l3);
+                if (got1 && got2 && std::strcmp(l2, id) == 0) {
+                    if (FILE* wf = std::fopen((out + "/import.txt").c_str(), "w")) {
+                        std::fprintf(wf, "%s\n%s\n%s\n", nsp_name.c_str(), id, got3 ? l3 : "cached shaders");
+                        std::fclose(wf);
+                    }
+                    extract_control_to_dir(nsp_fd, nsp_name, keys, title_keys, data_dir, tid_str(game->title_id()));
+                    g_phase = 5;
+                    return 0;
+                }
+            }
+        }
     }
 
     // 2. the shaders out of the game
@@ -154,6 +219,9 @@ int run(int nsp_fd, const std::string& nsp_name, const std::string& keys, const 
         std::fprintf(f, "%s\n%s\n%ld shaders\n", nsp_name.c_str(), id, blocks);
         std::fclose(f);
     }
+
+    extract_control_to_dir(nsp_fd, nsp_name, keys, title_keys, data_dir, tid_str(game->title_id()));
+
     g_phase = 5;
     return 0;
 }
@@ -167,6 +235,12 @@ JNIEXPORT jint JNICALL Java_git_imnathanzero_royalerecomp_Importer_run(JNIEnv* e
                                                                        jstring work_dir, jint jobs) {
     return run(nsp_fd, jstr(env, nsp_name), jstr(env, keys), jstr(env, title_keys), jstr(env, data_dir),
                jstr(env, work_dir), jobs);
+}
+
+JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_Importer_extractControl(
+    JNIEnv* env, jclass, jint nsp_fd, jstring nsp_name, jstring keys, jstring title_keys, jstring data_dir) {
+    return extract_control_to_dir(nsp_fd, jstr(env, nsp_name), jstr(env, keys),
+                                  jstr(env, title_keys), jstr(env, data_dir), "") ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jintArray JNICALL Java_git_imnathanzero_royalerecomp_Importer_progress(JNIEnv* env, jclass) {

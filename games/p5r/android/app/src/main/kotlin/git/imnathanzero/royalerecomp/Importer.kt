@@ -21,6 +21,15 @@ object Importer {
     ): Int
 
     @JvmStatic
+    external fun extractControl(
+        nspFd: Int,
+        nspName: String,
+        keysPath: String,
+        titleKeysPath: String,
+        dataDir: String
+    ): Boolean
+
+    @JvmStatic
     external fun progress(): IntArray
 
     @JvmStatic

@@ -15,6 +15,13 @@
 
 namespace nxi {
 
+struct ControlData {
+    std::string title;
+    std::string publisher;
+    std::string version;
+    std::vector<uint8_t> icon_jpeg;
+};
+
 class GameImage {
 public:
     struct Entry {
@@ -25,6 +32,8 @@ public:
     // inputs: the NSP/XCI (or the parts of a split XCI) and prod.keys (title.keys if the dump needs it), as for
     // run_import. title_id 0: the only game found. Null with `error` set on failure (never key material).
     static std::unique_ptr<GameImage> open(const std::vector<InputFile>& inputs, uint64_t title_id, std::string& error);
+    // Reads control.nacp metadata and icon_*.dat JPEG from the Control NCA (content_type == 2).
+    static bool read_control(const std::vector<InputFile>& inputs, uint64_t title_id, ControlData& out, std::string& error);
     ~GameImage();
 
     uint64_t title_id() const;

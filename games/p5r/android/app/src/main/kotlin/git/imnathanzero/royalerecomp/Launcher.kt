@@ -343,12 +343,6 @@ class Launcher : ComponentActivity() {
             0, isSwitch = true, switchOnValue = "1"
         ),
         OptionDef(
-            "NX_ULTRAWIDE", "Ultrawide (aspect fit)",
-            listOf("0", "1"), listOf("Off", "On"),
-            0, isSwitch = true, switchOnValue = "1",
-            subtitleEn = "Widen 16:9 rendering to fill wide screens"
-        ),
-        OptionDef(
             "NX_P5R_DIST_CULL", "Distance culling",
             listOf("0", "1"), listOf("Off", "On"),
             0, isSwitch = true, switchOnValue = "1",
@@ -592,7 +586,7 @@ class Launcher : ComponentActivity() {
 
     private val displayOptionKeys = listOf(
         "RESOLUTION", "NX_HUD_1080", "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
-        "NX_STRETCH", "NX_ULTRAWIDE", "NX_P5R_DIST_CULL", "NX_NO_CROWD",
+        "NX_STRETCH", "NX_P5R_DIST_CULL", "NX_NO_CROWD",
         "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
     )
     private val controlsOptionKeys = listOf(
@@ -2574,22 +2568,19 @@ class Launcher : ComponentActivity() {
                                             }
                                             item { SectionHeader("Effects & Performance") }
                                             item(key = "sub_stretch") {
-                                                OptionSegmentedRow("NX_STRETCH", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 6)
-                                            }
-                                            item(key = "sub_ultrawide") {
-                                                OptionSegmentedRow("NX_ULTRAWIDE", Icons.Rounded.AspectRatio, enabled = storageGranted, index = 1, count = 6)
+                                                OptionSegmentedRow("NX_STRETCH", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 5)
                                             }
                                             item(key = "sub_dist_cull") {
-                                                OptionSegmentedRow("NX_P5R_DIST_CULL", Icons.Rounded.Tune, enabled = storageGranted, index = 2, count = 6)
+                                                OptionSegmentedRow("NX_P5R_DIST_CULL", Icons.Rounded.Tune, enabled = storageGranted, index = 1, count = 5)
                                             }
                                             item(key = "sub_crowd") {
-                                                OptionSegmentedRow("NX_NO_CROWD", Icons.Rounded.Groups, enabled = storageGranted, index = 3, count = 6)
+                                                OptionSegmentedRow("NX_NO_CROWD", Icons.Rounded.Groups, enabled = storageGranted, index = 2, count = 5)
                                             }
                                             item(key = "sub_bloom") {
-                                                OptionSegmentedRow("NX_DISABLE_BLOOM", Icons.Rounded.WbSunny, enabled = storageGranted, index = 4, count = 6)
+                                                OptionSegmentedRow("NX_DISABLE_BLOOM", Icons.Rounded.WbSunny, enabled = storageGranted, index = 3, count = 5)
                                             }
                                             item(key = "sub_show_fps") {
-                                                OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 5, count = 6)
+                                                OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 4, count = 5)
                                             }
                                         }
                                         SettingsRoute.CONTROLS -> {
@@ -3363,6 +3354,7 @@ class Launcher : ComponentActivity() {
                 config["NX_MAX_ANISO"] = "4"
             }
         }
+        config.remove("NX_ULTRAWIDE")
         writeConfig(File(dataDir(), "config.txt"), config)
     }
 

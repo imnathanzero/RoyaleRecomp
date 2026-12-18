@@ -1503,6 +1503,7 @@ extern "C" void android_main(android_app* app) {
                 setenv(key.c_str(), value.c_str(), 1);
             }
         }
+        unsetenv("NX_ULTRAWIDE");
         // NX_HANDHELD=0 in config.txt (the launcher's TV mode): docked, 1080p. svc_am.cpp tests only whether the variable
         // exists, so "0" must remove it.
         if (const char* h = getenv("NX_HANDHELD"); h && h[0] == '0')

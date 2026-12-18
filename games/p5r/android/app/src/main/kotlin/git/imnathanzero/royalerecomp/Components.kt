@@ -1,99 +1,77 @@
 package git.imnathanzero.royalerecomp
 
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExposedDropdownMenu
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.launch
 
-enum class StatusTone {
-    READY,
-    WORKING,
-    WARNING
-}
+internal val ActionButtonShape = RoundedCornerShape(999.dp)
+internal val ActionButtonPressedShape = RoundedCornerShape(14.dp)
+
+enum class StatusTone { READY, WORKING, WARNING }
 
 @Composable
 fun rememberReducedMotion(): Boolean {
@@ -111,46 +89,42 @@ fun rememberReducedMotion(): Boolean {
     }
 }
 
-fun segmentedCardShape(index: Int, count: Int): Shape {
-    val outer = 16.dp
-    val inner = 4.dp
-    val top = if (index == 0) outer else inner
-    val bottom = if (index == count - 1) outer else inner
-    return RoundedCornerShape(
-        topStart = top,
-        topEnd = top,
-        bottomStart = bottom,
-        bottomEnd = bottom
+fun segmentedCardShape(index: Int, count: Int): Shape = when {
+    count <= 1 -> RoundedCornerShape(20.dp)
+    index <= 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    index >= count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    else -> RoundedCornerShape(4.dp)
+}
+
+@Composable
+fun ScreenTitle(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .padding(start = 4.dp, top = 8.dp, bottom = 12.dp)
+            .semantics { heading() }
     )
 }
 
 @Composable
-fun SectionSubheading(
+fun SectionHeader(
     text: String,
-    modifier: Modifier = Modifier,
-    topPadding: Dp = 16.dp
+    topPadding: Dp = 18.dp,
+    bottomPadding: Dp = 8.dp
 ) {
-    val ext = LocalP5rColors.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .padding(start = 2.dp, top = topPadding, bottom = 6.dp)
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(start = 6.dp, top = topPadding, bottom = bottomPadding)
             .semantics { heading() }
-    ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(ext.vividPrimary)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
+    )
 }
 
 @Composable
@@ -160,59 +134,50 @@ fun StatusPill(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalP5rColors.current
-    val (bg, fg, icon) = when (tone) {
-        StatusTone.READY -> Triple(ext.readyBg, ext.readyFg, Icons.Rounded.CheckCircle)
-        StatusTone.WORKING -> Triple(ext.infoBg, ext.infoFg, Icons.Rounded.Autorenew)
-        StatusTone.WARNING -> Triple(ext.warnBg, ext.warnFg, Icons.Rounded.WarningAmber)
+    val (bg, fg) = when (tone) {
+        StatusTone.READY -> ext.readyBg to ext.readyFg
+        StatusTone.WORKING -> ext.infoBg to ext.infoFg
+        StatusTone.WARNING -> ext.warnBg to ext.warnFg
     }
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(999.dp),
         color = bg,
         modifier = modifier
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fg,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun SegmentedItemCard(
-    index: Int,
-    count: Int,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Surface(
-        shape = segmentedCardShape(index, count),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            content = content
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }
 
 @Composable
-fun SwitchSettingCard(
+fun ExpressiveSwitch(
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: ((Boolean) -> Unit)? = null
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        thumbContent = {
+            Icon(
+                imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                contentDescription = null,
+                modifier = Modifier.size(SwitchDefaults.IconSize)
+            )
+        }
+    )
+}
+
+@Composable
+fun SegmentedSwitchRow(
+    icon: ImageVector,
     title: String,
     subtitle: String? = null,
     checked: Boolean,
@@ -222,65 +187,65 @@ fun SwitchSettingCard(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val ext = LocalP5rColors.current
+    val shape = segmentedCardShape(index, count)
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
+    val subColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+    val iconTint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+
     Surface(
-        shape = segmentedCardShape(index, count),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(segmentedCardShape(index, count))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            )
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .defaultMinSize(minHeight = 64.dp)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (!subtitle.isNullOrEmpty()) {
-                    Spacer(Modifier.height(2.dp))
+                if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+                        color = subColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
             }
-            Switch(
+            Spacer(Modifier.width(12.dp))
+            ExpressiveSwitch(
                 checked = checked,
-                onCheckedChange = null,
                 enabled = enabled,
-                thumbContent = if (checked) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                } else null
+                onCheckedChange = null
             )
         }
     }
 }
 
 @Composable
-fun ConnectedChoiceCard(
+fun SegmentedDropdownRow(
+    icon: ImageVector,
     title: String,
     subtitle: String? = null,
     labels: List<String>,
@@ -288,215 +253,105 @@ fun ConnectedChoiceCard(
     enabled: Boolean = true,
     index: Int,
     count: Int,
-    columnsPerRow: Int? = null,
     onSelect: (Int) -> Unit
 ) {
     val ext = LocalP5rColors.current
-    val borderColor = if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-    val rows = remember(labels, columnsPerRow) {
-        val indexed = labels.withIndex().toList()
-        if (columnsPerRow != null && columnsPerRow > 0 && indexed.size > columnsPerRow) {
-            indexed.chunked(columnsPerRow)
-        } else {
-            listOf(indexed)
-        }
-    }
-    val minBtnHeight = if (rows.size > 1) 56.dp else 48.dp
-    SegmentedItemCard(index = index, count = count) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
-        )
-        if (!subtitle.isNullOrEmpty()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        rows.forEachIndexed { rowIdx, rowItems ->
-            if (rowIdx > 0) Spacer(Modifier.height(8.dp))
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                rowItems.forEachIndexed { colIdx, item ->
-                    val selected = item.index == selectedIndex
-                    SegmentedButton(
-                        selected = selected,
-                        onClick = { if (enabled) onSelect(item.index) },
-                        enabled = enabled,
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = colIdx,
-                            count = rowItems.size,
-                            baseShape = RoundedCornerShape(12.dp)
-                        ),
-                        border = SegmentedButtonDefaults.borderStroke(color = borderColor),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            activeBorderColor = borderColor,
-                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            inactiveContentColor = MaterialTheme.colorScheme.onSurface,
-                            inactiveBorderColor = borderColor,
-                            disabledActiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledActiveContentColor = ext.disabledText,
-                            disabledActiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            disabledInactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledInactiveContentColor = ext.disabledText,
-                            disabledInactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        icon = {},
-                        modifier = Modifier.heightIn(min = minBtnHeight)
-                    ) {
-                        Text(
-                            text = item.value,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PickerSettingCard(
-    title: String,
-    labels: List<String>,
-    selectedIndex: Int,
-    enabled: Boolean = true,
-    index: Int,
-    count: Int,
-    onSelect: (Int) -> Unit
-) {
-    val ext = LocalP5rColors.current
+    val shape = segmentedCardShape(index, count)
     var expanded by remember { mutableStateOf(false) }
-    val currentLabel = labels.getOrElse(selectedIndex) { labels.firstOrNull().orEmpty() }
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
+    val subColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+    val iconTint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+    val displaySubtitle = subtitle ?: labels.getOrElse(selectedIndex) { "" }
 
-    SegmentedItemCard(index = index, count = count) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
-        )
-        Spacer(Modifier.height(8.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded && enabled,
-            onExpandedChange = { if (enabled) expanded = it },
-            modifier = Modifier.fillMaxWidth()
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(enabled = enabled) { expanded = true }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                border = BorderStroke(
-                    1.dp,
-                    when {
-                        expanded && enabled -> MaterialTheme.colorScheme.primary
-                        enabled -> MaterialTheme.colorScheme.outlineVariant
-                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (displaySubtitle.isNotBlank()) {
                     Text(
-                        text = currentLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (enabled) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            ext.disabledText
-                        },
-                        maxLines = 1,
+                        text = displaySubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = subColor,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.padding(top = 2.dp)
                     )
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled)
                 }
             }
-            ExposedDropdownMenu(
-                expanded = expanded && enabled,
-                onDismissRequest = { expanded = false },
-                shape = RoundedCornerShape(16.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                labels.forEachIndexed { i, label ->
-                    val isSelected = i == selectedIndex
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                Color.Transparent
-                            },
+            Box(contentAlignment = Alignment.TopEnd) {
+                Spacer(Modifier.size(1.dp))
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    offset = DpOffset(x = 0.dp, y = 4.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    labels.forEachIndexed { idx, label ->
+                        val selected = idx == selectedIndex
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .widthIn(min = 196.dp, max = 280.dp)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        onSelect(i)
-                                        expanded = false
-                                    }
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
                                 )
-                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.RadioButton) {
+                                    onSelect(idx)
+                                    expanded = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
+                                if (selected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
                             }
                         }
                     }
@@ -506,186 +361,308 @@ fun PickerSettingCard(
     }
 }
 
-val ActionButtonShape = RoundedCornerShape(14.dp)
-val ActionButtonPressedShape = RoundedCornerShape(8.dp)
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ActionItemContent(
+fun SegmentedActionRow(
+    icon: ImageVector,
     title: String,
     subtitle: String? = null,
-    primaryLabel: String,
+    primaryLabel: String? = null,
+    onPrimaryClick: (() -> Unit)? = null,
     primaryEnabled: Boolean = true,
-    primaryTonal: Boolean = true,
-    onPrimaryClick: () -> Unit,
+    primaryOutlined: Boolean = false,
     secondaryLabel: String? = null,
-    secondaryEnabled: Boolean = true,
     onSecondaryClick: (() -> Unit)? = null,
-    inlineActions: Boolean = false,
-    modifier: Modifier = Modifier
+    secondaryEnabled: Boolean = true,
+    showChevron: Boolean = false,
+    onRowClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    index: Int,
+    count: Int
 ) {
     val ext = LocalP5rColors.current
-    val buttonShapes = ButtonDefaults.shapes(
-        shape = ActionButtonShape,
-        pressedShape = ActionButtonPressedShape
-    )
-    val compactPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
-    val hasSecondary = secondaryLabel != null && onSecondaryClick != null
+    val shape = segmentedCardShape(index, count)
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else ext.disabledText
+    val subColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
+    val iconTint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else ext.disabledText
 
-    @Composable
-    fun PrimaryBtn(btnModifier: Modifier, compact: Boolean) {
-        if (primaryTonal) {
-            FilledTonalButton(
-                onClick = onPrimaryClick,
-                enabled = primaryEnabled,
-                shapes = buttonShapes,
-                contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
-                modifier = btnModifier.heightIn(min = 48.dp)
-            ) {
-                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        } else {
-            OutlinedButton(
-                onClick = onPrimaryClick,
-                enabled = primaryEnabled,
-                shapes = buttonShapes,
-                contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
-                border = BorderStroke(
-                    1.dp,
-                    if (primaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = btnModifier.heightIn(min = 48.dp)
-            ) {
-                Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+    val clickMod = if (onRowClick != null) {
+        Modifier.clickable(enabled = enabled) { onRowClick() }
+    } else {
+        Modifier
     }
 
-    @Composable
-    fun SecondaryBtn(btnModifier: Modifier, compact: Boolean) {
-        val label = secondaryLabel ?: return
-        val onClick = onSecondaryClick ?: return
-        OutlinedButton(
-            onClick = onClick,
-            enabled = secondaryEnabled,
-            shapes = buttonShapes,
-            contentPadding = if (compact) compactPadding else ButtonDefaults.ContentPadding,
-            border = BorderStroke(
-                1.dp,
-                if (secondaryEnabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = btnModifier.heightIn(min = 48.dp)
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(clickMod)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-
-    @Composable
-    fun TitleBlock(blockModifier: Modifier) {
-        Column(modifier = blockModifier) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (primaryEnabled || (hasSecondary && secondaryEnabled)) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    ext.disabledText
-                }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(24.dp)
             )
-            if (!subtitle.isNullOrEmpty()) {
-                Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = titleColor,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-
-    if (!inlineActions) {
-        Column(modifier = modifier.fillMaxWidth()) {
-            TitleBlock(Modifier.fillMaxWidth())
-            Spacer(Modifier.height(12.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                PrimaryBtn(Modifier.weight(1f), compact = false)
-                if (hasSecondary) {
-                    SecondaryBtn(Modifier.weight(1f), compact = false)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = subColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                 }
             }
-        }
-    } else {
-        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-            val placeTrailing = !hasSecondary || maxWidth >= 440.dp
-            if (placeTrailing) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+            if (secondaryLabel != null && onSecondaryClick != null) {
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onSecondaryClick,
+                    enabled = enabled && secondaryEnabled,
+                    shape = ActionButtonShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(36.dp)
                 ) {
-                    TitleBlock(Modifier.weight(1f))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = secondaryLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (primaryLabel != null && onPrimaryClick != null) {
+                Spacer(Modifier.width(8.dp))
+                if (primaryOutlined) {
+                    OutlinedButton(
+                        onClick = onPrimaryClick,
+                        enabled = enabled && primaryEnabled,
+                        shape = ActionButtonShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp)
                     ) {
-                        PrimaryBtn(Modifier, compact = true)
-                        if (hasSecondary) {
-                            SecondaryBtn(Modifier, compact = true)
-                        }
+                        Text(
+                            text = primaryLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onPrimaryClick,
+                        enabled = enabled && primaryEnabled,
+                        shape = ActionButtonShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Text(
+                            text = primaryLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
                     }
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TitleBlock(Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PrimaryBtn(Modifier, compact = true)
-                        if (hasSecondary) {
-                            SecondaryBtn(Modifier, compact = true)
-                        }
-                    }
-                }
+            } else if (showChevron || onRowClick != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-fun ActionItemCard(
-    title: String,
-    subtitle: String? = null,
-    primaryLabel: String,
-    primaryEnabled: Boolean = true,
-    primaryTonal: Boolean = true,
-    onPrimaryClick: () -> Unit,
-    secondaryLabel: String? = null,
-    secondaryEnabled: Boolean = true,
-    onSecondaryClick: (() -> Unit)? = null,
-    inlineActions: Boolean = false,
+fun SegmentedModRow(
+    mod: ModManager.ModItem,
+    priorityRank: Int,
     index: Int,
-    count: Int
+    count: Int,
+    enabled: Boolean,
+    warningText: String?,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    rowModifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
+    isDragging: Boolean = false
 ) {
-    SegmentedItemCard(index = index, count = count) {
-        ActionItemContent(
-            title = title,
-            subtitle = subtitle,
-            primaryLabel = primaryLabel,
-            primaryEnabled = primaryEnabled,
-            primaryTonal = primaryTonal,
-            onPrimaryClick = onPrimaryClick,
-            secondaryLabel = secondaryLabel,
-            secondaryEnabled = secondaryEnabled,
-            onSecondaryClick = onSecondaryClick,
-            inlineActions = inlineActions
-        )
+    val ext = LocalP5rColors.current
+    val shape = if (isDragging) RoundedCornerShape(16.dp) else segmentedCardShape(index, count)
+    var showMenu by remember { mutableStateOf(false) }
+
+    val metaLine = remember(mod.displayName, mod.id, mod.version, mod.author) {
+        val ver = mod.version.trim().takeIf { it.isNotEmpty() }?.let {
+            if (it.startsWith("v", ignoreCase = true)) it else "v$it"
+        }
+        val auth = mod.author.trim().takeIf {
+            it.isNotEmpty() && !it.equals(mod.displayName, ignoreCase = true) && !it.equals(mod.id, ignoreCase = true)
+        }
+        when {
+            ver != null && auth != null -> "$ver by $auth"
+            ver != null -> ver
+            auth != null -> "by $auth"
+            else -> null
+        }
+    }
+
+    val countsLine = remember(mod.looseCpkFiles, mod.romfsFiles, mod.exefsPatches) {
+        buildList {
+            if (mod.looseCpkFiles > 0) add("${mod.looseCpkFiles} CPK ${if (mod.looseCpkFiles == 1) "file" else "files"}")
+            if (mod.romfsFiles > 0) add("${mod.romfsFiles} RomFS")
+            if (mod.exefsPatches > 0) add("${mod.exefsPatches} ExeFS")
+        }.ifEmpty { listOf("No mod files") }.joinToString(" · ")
+    }
+
+    Surface(
+        shape = shape,
+        color = if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
+        modifier = rowModifier
+            .fillMaxWidth()
+            .clip(shape)
+            .alpha(if (mod.enabled) 1f else 0.72f)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = { onToggle(!mod.enabled) },
+                onLongClick = { if (canMoveUp || canMoveDown) showMenu = true }
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 68.dp)
+                .padding(start = 6.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(dragHandleModifier)
+                    .clickable(enabled = enabled && (canMoveUp || canMoveDown)) { showMenu = true }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Reorder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Move up") },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null) },
+                        enabled = canMoveUp,
+                        onClick = {
+                            showMenu = false
+                            onMoveUp()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move down") },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null) },
+                        enabled = canMoveDown,
+                        onClick = {
+                            showMenu = false
+                            onMoveDown()
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "#$priorityRank ${mod.displayName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (metaLine != null) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Text(
+                        text = countsLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!warningText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ext.warnBg
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = ext.warnFg,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = warningText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.warnFg,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            ExpressiveSwitch(
+                checked = mod.enabled,
+                enabled = enabled,
+                onCheckedChange = onToggle
+            )
+        }
     }
 }
 
@@ -700,119 +677,34 @@ fun RowScope.PillClippedNavBarItem(
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pillScale = remember { Animatable(if (selected) 1f else 0.65f) }
-    val pressAlpha = remember { Animatable(0f) }
-    val pressProgress = remember { Animatable(0f) }
-    val rippleTint = MaterialTheme.colorScheme.onSurface
 
-    LaunchedEffect(selected, reducedMotion) {
-        if (selected) {
-            if (reducedMotion) {
-                pillScale.snapTo(1f)
-            } else {
-                pillScale.snapTo(0.65f)
-                pillScale.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
-            }
-        } else {
-            pillScale.snapTo(0.65f)
-        }
-    }
-
-    LaunchedEffect(isPressed, reducedMotion) {
-        if (isPressed) {
-            if (reducedMotion) {
-                pressProgress.snapTo(1f)
-                pressAlpha.snapTo(0.14f)
-            } else {
-                pressProgress.snapTo(0.25f)
-                launch { pressAlpha.animateTo(0.16f, tween(durationMillis = 70)) }
-                launch { pressProgress.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing)) }
-            }
-        } else {
-            if (reducedMotion) {
-                pressAlpha.snapTo(0f)
-            } else {
-                pressAlpha.animateTo(0f, tween(durationMillis = 160))
-            }
-        }
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .weight(1f)
-            .defaultMinSize(minHeight = 80.dp)
-            .selectable(
-                selected = selected,
-                onClick = onClick,
-                role = Role.Tab,
-                interactionSource = interactionSource,
-                indication = null
-            )
-            .padding(vertical = 12.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(width = 64.dp, height = 32.dp)
-                .clip(CircleShape)
-                .drawWithContent {
-                    drawContent()
-                    val alpha = pressAlpha.value
-                    if (alpha > 0.004f) {
-                        val pillPath = Path().apply {
-                            val r = size.height / 2f
-                            addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
-                        }
-                        clipPath(pillPath) {
-                            drawCircle(
-                                color = rippleTint.copy(alpha = alpha),
-                                radius = size.width * 0.65f * pressProgress.value,
-                                center = center
-                            )
-                        }
-                    }
-                }
-        ) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { scaleX = pillScale.value }
-                        .background(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = CircleShape
-                        )
-                )
-            }
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        interactionSource = interactionSource,
+        colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            indicatorColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        icon = {
             Icon(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = null,
-                tint = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(24.dp)
+                contentDescription = null
             )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+        },
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        modifier = modifier
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -820,33 +712,42 @@ fun RowScope.PillClippedNavBarItem(
 fun ExpressivePrimaryButton(
     text: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     compact: Boolean = false,
-    modifier: Modifier = Modifier
+    leadingIcon: ImageVector? = null
 ) {
     val ext = LocalP5rColors.current
+    val horizontalPad = if (compact) 14.dp else 20.dp
+    val verticalPad = if (compact) 8.dp else 12.dp
+    val minHeight = if (compact) 40.dp else 48.dp
     Button(
         onClick = onClick,
         enabled = enabled,
         shapes = ButtonDefaults.shapes(
-            shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
+            shape = ActionButtonShape,
             pressedShape = ActionButtonPressedShape
         ),
         colors = ButtonDefaults.buttonColors(
             containerColor = ext.vividPrimary,
-            contentColor = ext.onVividPrimary
+            contentColor = ext.onVividPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            disabledContentColor = ext.disabledText
         ),
-        contentPadding = if (compact) {
-            PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-        } else {
-            PaddingValues(horizontal = 24.dp, vertical = 14.dp)
-        },
-        modifier = modifier.heightIn(min = if (compact) 48.dp else 56.dp)
+        contentPadding = PaddingValues(horizontal = horizontalPad, vertical = verticalPad),
+        modifier = modifier.heightIn(min = minHeight)
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             text = text,
-            style = (if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium)
-                .copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -854,166 +755,13 @@ fun ExpressivePrimaryButton(
 }
 
 @Composable
-fun ModPackageCard(
-    mod: ModManager.ModItem,
-    priorityRank: Int,
-    index: Int,
-    count: Int,
-    enabled: Boolean,
-    pendingReload: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
-) {
-    val ext = LocalP5rColors.current
-    val meta = mod.metaLine()
-    SegmentedItemCard(index = index, count = count) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "#$priorityRank  ${mod.displayName}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (enabled && mod.enabled) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            ext.disabledText
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    when {
-                        !mod.enabled -> Unit
-                        mod.totalModFiles == 0 -> StatusPill(
-                            text = "Empty",
-                            tone = StatusTone.WARNING
-                        )
-                        mod.verifiedLoadedLastRun && !pendingReload -> StatusPill(
-                            text = "Loaded",
-                            tone = StatusTone.READY
-                        )
-                        else -> StatusPill(
-                            text = "Active",
-                            tone = StatusTone.WORKING
-                        )
-                    }
-                }
-                if (!meta.isNullOrEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = mod.summaryLine(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (mod.enabled) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        ext.disabledText
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (count > 1) {
-                IconButton(
-                    onClick = onMoveUp,
-                    enabled = enabled && canMoveUp,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Raise priority for ${mod.displayName}",
-                        tint = if (enabled && canMoveUp) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            ext.disabledText.copy(alpha = 0.45f)
-                        }
-                    )
-                }
-                IconButton(
-                    onClick = onMoveDown,
-                    enabled = enabled && canMoveDown,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Lower priority for ${mod.displayName}",
-                        tint = if (enabled && canMoveDown) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            ext.disabledText.copy(alpha = 0.45f)
-                        }
-                    )
-                }
-            }
-            Switch(
-                checked = mod.enabled,
-                onCheckedChange = { if (enabled) onToggle(it) },
-                enabled = enabled,
-                thumbContent = if (mod.enabled) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize)
-                        )
-                    }
-                } else null,
-                modifier = Modifier.semantics {
-                    contentDescription = if (mod.enabled) {
-                        "Disable mod ${mod.displayName}"
-                    } else {
-                        "Enable mod ${mod.displayName}"
-                    }
-                }
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
 fun BusyDialog(message: String) {
-    Dialog(
+    AlertDialog(
         onDismissRequest = {},
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
-            ) {
-                LoadingIndicator(modifier = Modifier.size(36.dp))
-                Spacer(Modifier.width(18.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-    }
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Working…") },
+        text = { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        confirmButton = {}
+    )
 }

@@ -26,18 +26,30 @@ import android.system.Os
 import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,6 +67,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -64,35 +77,87 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.DisplaySettings
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -111,6 +176,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -213,6 +280,8 @@ class Launcher : ComponentActivity() {
             return defaultPick
         }
     }
+
+    private enum class SettingsRoute { ROOT, DISPLAY, CONTROLS, DATA }
 
     private data class DialogMessage(val title: String, val message: String)
 
@@ -609,19 +678,9 @@ class Launcher : ComponentActivity() {
         val navItems = remember {
             listOf(
                 NavDestination(
-                    "Setup",
-                    Icons.Filled.Folder,
-                    Icons.Outlined.Folder
-                ),
-                NavDestination(
-                    "Display",
-                    Icons.Filled.DisplaySettings,
-                    Icons.Outlined.DisplaySettings
-                ),
-                NavDestination(
-                    "Controls",
-                    Icons.Filled.SportsEsports,
-                    Icons.Outlined.SportsEsports
+                    "Home",
+                    Icons.Filled.Home,
+                    Icons.Outlined.Home
                 ),
                 NavDestination(
                     "Mods",
@@ -629,9 +688,9 @@ class Launcher : ComponentActivity() {
                     Icons.Outlined.Extension
                 ),
                 NavDestination(
-                    "Data",
-                    Icons.Filled.Tune,
-                    Icons.Outlined.Tune
+                    "Settings",
+                    Icons.Filled.Settings,
+                    Icons.Outlined.Settings
                 )
             )
         }
@@ -641,8 +700,13 @@ class Launcher : ComponentActivity() {
             pageCount = { navItems.size }
         )
         var programmaticTargetTab by remember { mutableStateOf<Int?>(null) }
+        var settingsRoute by remember { mutableStateOf(SettingsRoute.ROOT) }
         val activeNavTab by remember(pagerState) {
             derivedStateOf { programmaticTargetTab ?: pagerState.targetPage }
+        }
+
+        BackHandler(enabled = activeNavTab == 2 && settingsRoute != SettingsRoute.ROOT) {
+            settingsRoute = SettingsRoute.ROOT
         }
 
         LaunchedEffect(pagerState.settledPage) {
@@ -692,162 +756,91 @@ class Launcher : ComponentActivity() {
             if (snackbarMessage == msg) snackbarMessage = null
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWide = maxWidth >= 640.dp
-            val wideScreenWidth = maxWidth
+        val ext = LocalP5rColors.current
 
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentWindowInsets = if (isWide) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = if (isWide) {
-                            Modifier.windowInsetsPadding(
-                                WindowInsets.safeDrawing.only(
-                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            floatingActionButton = {
+                when (activeNavTab) {
+                    0 -> {
+                        ExtendedFloatingActionButton(
+                            onClick = { onPlayClick() },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.SportsEsports,
+                                    contentDescription = null
                                 )
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-                },
-                bottomBar = {
-                    if (!isWide) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            text = {
+                                Text(
+                                    text = if (isReady) "Play" else playLabel,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            containerColor = if (isReady) Color(0xFFD91E2A) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (isReady) Color.White else ext.disabledText,
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                    }
+                    1 -> {
+                        FloatingActionButton(
+                            onClick = {
+                                if (!hasAccess()) askAccess()
+                                else pickModZipLauncher.launch(openDocIntent("*/*"))
+                            },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(16.dp)
                         ) {
-                            val selectedTab = activeNavTab
-                            navItems.forEachIndexed { idx, item ->
-                                PillClippedNavBarItem(
-                                    selected = selectedTab == idx,
-                                    onClick = { onSelectTab(idx) },
-                                    selectedIcon = item.selectedIcon,
-                                    unselectedIcon = item.unselectedIcon,
-                                    label = item.shortLabel,
-                                    reducedMotion = reducedMotion
-                                )
-                            }
+                            Icon(Icons.Rounded.Add, contentDescription = "Import mod ZIP")
                         }
                     }
                 }
-            ) { innerPadding ->
-                if (isWide) {
-                    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
-                    val safeTop = safePadding.calculateTopPadding()
-                    val safeBottom = safePadding.calculateBottomPadding()
-                    val safeEnd = safePadding.calculateEndPadding(layoutDirection)
-                    val heroWidth = if (wideScreenWidth >= 840.dp) 310.dp else 276.dp
-
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            windowInsets = WindowInsets.safeDrawing.only(
-                                WindowInsetsSides.Vertical + WindowInsetsSides.Start
-                            ),
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            val selectedTab = activeNavTab
-                            Spacer(Modifier.weight(1f))
-                            navItems.forEachIndexed { idx, item ->
-                                val selected = selectedTab == idx
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { onSelectTab(idx) },
-                                    icon = {
-                                        Icon(
-                                            if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            item.shortLabel,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                        }
-                        Column(
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .width(heroWidth)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(
-                                    start = 16.dp,
-                                    end = 12.dp,
-                                    top = safeTop + 16.dp,
-                                    bottom = safeBottom + 16.dp
-                                )
-                        ) {
-                            LaunchHeroCard()
-                        }
-                        Box(
-                            contentAlignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clipToBounds()
-                        ) {
-                            TabPagerContent(
-                                pagerState = pagerState,
-                                isWide = true,
-                                topContentPadding = safeTop + 8.dp,
-                                endContentPadding = safeEnd + 16.dp,
-                                bottomBarInset = safeBottom,
-                                bottomContentPadding = safeBottom + 24.dp,
-                                modifier = Modifier
-                                    .widthIn(max = 720.dp)
-                                    .fillMaxSize()
-                            )
-                        }
-                    }
-                } else {
-                    val startPad = innerPadding.calculateStartPadding(layoutDirection)
-                    val endPad = innerPadding.calculateEndPadding(layoutDirection)
-                    val topPad = innerPadding.calculateTopPadding()
-                    val bottomInset = innerPadding.calculateBottomPadding()
-                    val bottomContentPadding = bottomInset + 24.dp
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = startPad, top = topPad, end = endPad)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .zIndex(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
-                            ) {
-                                CompactLaunchStrip()
-                            }
-                        }
-                        TabPagerContent(
-                            pagerState = pagerState,
-                            isWide = false,
-                            topContentPadding = 4.dp,
-                            endContentPadding = 16.dp,
-                            bottomBarInset = bottomInset,
-                            bottomContentPadding = bottomContentPadding,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .clipToBounds()
+            },
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState)
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    val selectedTab = activeNavTab
+                    navItems.forEachIndexed { idx, item ->
+                        PillClippedNavBarItem(
+                            selected = selectedTab == idx,
+                            onClick = { onSelectTab(idx) },
+                            selectedIcon = item.selectedIcon,
+                            unselectedIcon = item.unselectedIcon,
+                            label = item.shortLabel,
+                            reducedMotion = reducedMotion
                         )
                     }
                 }
             }
+        ) { innerPadding ->
+            val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+            val startPad = safePadding.calculateStartPadding(layoutDirection)
+            val endPad = safePadding.calculateEndPadding(layoutDirection)
+            val topPad = safePadding.calculateTopPadding()
+            val bottomInset = innerPadding.calculateBottomPadding()
+            val bottomContentPadding = bottomInset + 24.dp
+
+            TabPagerContent(
+                pagerState = pagerState,
+                isWide = false,
+                topContentPadding = topPad + 12.dp,
+                endContentPadding = endPad + 16.dp,
+                bottomBarInset = bottomInset,
+                bottomContentPadding = bottomContentPadding,
+                settingsRoute = settingsRoute,
+                onSettingsRouteChange = { settingsRoute = it },
+                onSelectTab = onSelectTab,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = startPad)
+                    .clipToBounds()
+            )
         }
 
         // Save import source chooser dialog (stacked actions).
@@ -999,153 +992,205 @@ class Launcher : ComponentActivity() {
         busyMessage?.let { BusyDialog(it) }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun LaunchHeroCard() {
         val ext = LocalP5rColors.current
-        val heroSummary = if (isReady) "Persona 5 Royal" else statusMessage
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .drawBehind {
-                        // Persona 5 Royal diagonal crimson slash motif along the top-right edge.
-                        val slash = Path().apply {
-                            moveTo(size.width * 0.68f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width, size.height * 0.62f)
-                            lineTo(size.width * 0.84f, size.height * 0.62f)
-                            close()
-                        }
-                        drawPath(slash, color = ext.heroSlash)
-                    }
-                    .padding(20.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "RoyaleRecomp",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { heading() }
-                    )
-                    StatusPill(
-                        text = if (isReady) "Ready" else "Setup needed",
-                        tone = if (isReady) StatusTone.READY else StatusTone.WARNING
-                    )
+        val enabledMods = remember(modList) { modList.count { it.enabled } }
+        val fpsLabel = if (optionValue("NX_FPS_CAP") == "60") "60 FPS" else "30 FPS"
+        val resLabel = optionLabel("RESOLUTION")
+        val fsrOn = optionMap["NX_FSR"]?.isOn(picks["NX_FSR"] ?: 0) ?: false
+        val coverBitmap = remember {
+            listOf(
+                File(filesDir, "hero_cover.jpg"),
+                File(filesDir, "hero_cover.png"),
+                File(dataDir(), "cover.jpg"),
+                File(dataDir(), "cover.png")
+            ).firstOrNull { it.isFile && it.canRead() }?.let { f ->
+                try {
+                    BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+                } catch (_: Exception) {
+                    null
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = heroSummary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                )
-                Spacer(Modifier.height(16.dp))
-                ExpressivePrimaryButton(
-                    text = playLabel,
-                    onClick = { onPlayClick() },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
-    }
 
-    @Composable
-    private fun CompactLaunchStrip() {
-        val ext = LocalP5rColors.current
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(24.dp),
+            color = ext.heroCrimsonStart,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(ext.heroCrimsonStart, ext.heroCrimsonEnd)
+                        )
+                    )
                     .drawBehind {
-                        val slash = Path().apply {
-                            moveTo(size.width * 0.72f, 0f)
+                        // Layered tonal crimson geometric shapes (clean fallback when no cover image is present)
+                        val slash1 = Path().apply {
+                            moveTo(size.width * 0.58f, 0f)
                             lineTo(size.width, 0f)
                             lineTo(size.width, size.height)
-                            lineTo(size.width * 0.86f, size.height)
+                            lineTo(size.width * 0.78f, size.height)
                             close()
                         }
-                        drawPath(slash, color = ext.heroSlash)
+                        drawPath(slash1, color = ext.heroSlash)
+                        val slash2 = Path().apply {
+                            moveTo(size.width * 0.74f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width, size.height * 0.62f)
+                            close()
+                        }
+                        drawPath(slash2, color = Color(0x26FFFFFF))
                     }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "RoyaleRecomp",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    StatusPill(
-                        text = if (isReady) "Ready" else "Setup needed",
-                        tone = if (isReady) StatusTone.READY else StatusTone.WARNING
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.28f,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .drawBehind {
+                                drawRect(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(ext.heroCrimsonStart, Color.Transparent),
+                                        startX = 0f,
+                                        endX = size.width * 0.75f
+                                    )
+                                )
+                            }
                     )
                 }
-                ExpressivePrimaryButton(
-                    text = playLabel,
-                    compact = true,
-                    onClick = { onPlayClick() }
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "RoyaleRecomp",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            Text(
+                                text = "Persona 5 Royal",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFFFD6DA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0x2EFFFFFF)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                if (isReady) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isReady) "Ready" else "Setup needed",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    if (!isReady && statusMessage.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFFFE5E8),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HeroStatusChip(fpsLabel)
+                        HeroStatusChip(resLabel)
+                        if (fsrOn) HeroStatusChip("FSR 1.0")
+                        HeroStatusChip("$enabledMods ${if (enabledMods == 1) "Mod" else "Mods"}")
+                    }
+                }
             }
         }
     }
 
     @Composable
-    private fun SetupStatusCard(message: String) {
-        val ext = LocalP5rColors.current
+    private fun HeroStatusChip(text: String) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 4.dp)
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0x26FFFFFF),
+            border = BorderStroke(1.dp, Color(0x3DFFFFFF))
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(ext.vividPrimary)
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                )
-            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
+    }
+
+    @Composable
+    private fun SystemEnvironmentCard() {
+        val envInfo = remember {
+            val vulkanFeat = packageManager.systemAvailableFeatures.firstOrNull {
+                it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION
+            }
+            val vulkanVer = if (vulkanFeat != null && vulkanFeat.version != 0) {
+                val major = vulkanFeat.version ushr 22
+                val minor = (vulkanFeat.version ushr 12) and 0x3FF
+                "$major.$minor"
+            } else {
+                "1.1+"
+            }
+            val socLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Build.SOC_MODEL.takeIf { it.isNotBlank() && it != Build.UNKNOWN } ?: Build.HARDWARE
+            } else {
+                Build.HARDWARE
+            }
+            val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+            val abiLabel = if (primaryAbi.contains("64")) "64-bit" else primaryAbi
+            "Android ${Build.VERSION.RELEASE} · Vulkan $vulkanVer" to "$socLabel · $abiLabel · v${appVersionName()}"
+        }
+        SegmentedActionRow(
+            icon = Icons.Outlined.Info,
+            title = envInfo.first,
+            subtitle = envInfo.second,
+            index = 0,
+            count = 1
+        )
     }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1184,6 +1229,7 @@ class Launcher : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun TabPagerContent(
         pagerState: PagerState,
@@ -1192,409 +1238,926 @@ class Launcher : ComponentActivity() {
         endContentPadding: Dp,
         bottomBarInset: Dp,
         bottomContentPadding: Dp,
+        settingsRoute: SettingsRoute,
+        onSettingsRouteChange: (SettingsRoute) -> Unit,
+        onSelectTab: (Int) -> Unit,
         modifier: Modifier = Modifier
     ) {
         val touchOn = optionMap["NX_TOUCH_SHOW"]?.isOn(picks["NX_TOUCH_SHOW"] ?: 0) ?: true
+        val motionOn = optionMap["NX_MOTION_ENABLE"]?.isOn(picks["NX_MOTION_ENABLE"] ?: 1) ?: true
         val surfaceColor = MaterialTheme.colorScheme.surface
+        val enabledMods = remember(modList) { modList.count { it.enabled } }
 
         HorizontalPager(
             state = pagerState,
-            beyondViewportPageCount = 4,
+            beyondViewportPageCount = 2,
             modifier = modifier.clipToBounds()
         ) { tab ->
-            val listState = rememberLazyListState()
-            val showBottomFade by remember(listState) { derivedStateOf { listState.canScrollForward } }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(surfaceColor)
-                    .clipToBounds()
-            ) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = endContentPadding,
-                        top = topContentPadding,
-                        bottom = bottomContentPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                when (tab) {
-                    0 -> {
-                        val showStatusNote = !isWide && !isReady && statusMessage.isNotBlank()
-                        if (showStatusNote) {
-                            item(key = "setup_status") { SetupStatusCard(statusMessage) }
-                        }
-                        item {
-                            SectionSubheading(
-                                text = "Game files",
-                                topPadding = if (showStatusNote) 12.dp else 6.dp
+            when (tab) {
+                0 -> {
+                    val listState = rememberLazyListState()
+                    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+                    val showBottomFade by remember(listState) { derivedStateOf { listState.canScrollForward } }
+                    Scaffold(
+                        containerColor = surfaceColor,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        topBar = {
+                            MediumTopAppBar(
+                                title = { Text("RoyaleRecomp") },
+                                scrollBehavior = scrollBehavior,
+                                windowInsets = TopAppBarDefaults.windowInsets,
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = surfaceColor,
+                                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                )
                             )
-                        }
-                        item(key = "game_files_group") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    ) { innerTopPad ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(surfaceColor)
+                                .clipToBounds()
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = endContentPadding,
+                                    top = innerTopPad.calculateTopPadding() + 4.dp,
+                                    bottom = bottomContentPadding + 96.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    ActionItemContent(
+                                if (!isWide) {
+                                    item(key = "home_hero") {
+                                        LaunchHeroCard()
+                                    }
+                                }
+                                item {
+                                    SectionHeader(
+                                        text = "Game status",
+                                        topPadding = if (!isWide) 18.dp else 4.dp
+                                    )
+                                }
+                                item(key = "home_game_file") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Outlined.Description,
                                         title = "Game file (.nsp / .xci)",
                                         subtitle = gameSubtitle,
-                                        primaryLabel = "Choose game",
+                                        primaryLabel = "Change",
+                                        primaryOutlined = true,
                                         onPrimaryClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
-                                        inlineActions = isWide,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                        index = 0,
+                                        count = 5
                                     )
-                                    HorizontalDivider(
-                                        thickness = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                    ActionItemContent(
+                                }
+                                item(key = "home_keys") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Outlined.Key,
                                         title = "Keys (prod.keys)",
                                         subtitle = keysSubtitle,
-                                        primaryLabel = "Choose keys",
+                                        primaryLabel = "Change",
+                                        primaryOutlined = true,
                                         onPrimaryClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
-                                        inlineActions = isWide,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                        index = 1,
+                                        count = 5
                                     )
                                 }
-                            }
-                        }
-                        item { SectionSubheading("Shortcut") }
-                        item(key = "shortcut_icon") {
-                            ActionItemCard(
-                                title = "Icon",
-                                subtitle = "Create a home-screen shortcut with your own image",
-                                primaryLabel = "Choose a picture",
-                                onPrimaryClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
-                                inlineActions = isWide,
-                                index = 0,
-                                count = 1
-                            )
-                        }
-                    }
-                    1 -> {
-                        if (!storageGranted) {
-                            item(key = "display_perm") { PermissionBannerCard() }
-                        }
-                        item {
-                            SectionSubheading(
-                                text = "Appearance and output",
-                                topPadding = if (storageGranted) 6.dp else 12.dp
-                            )
-                        }
-                        item(key = "app_theme") {
-                            ConnectedChoiceCard(
-                                title = "App theme",
-                                labels = listOf(
-                                    "Dark",
-                                    "Light",
-                                    "System default"
-                                ),
-                                selectedIndex = themeMode.ordinal,
-                                enabled = true,
-                                index = 0,
-                                count = 5,
-                                onSelect = { idx ->
-                                    val chosen = AppThemeMode.entries[idx]
-                                    themeMode = chosen
-                                    AppThemeMode.save(this@Launcher, chosen)
+                                item(key = "home_driver") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Outlined.Memory,
+                                        title = "GPU driver",
+                                        subtitle = driverSubtitle,
+                                        showChevron = true,
+                                        onRowClick = {
+                                            onSettingsRouteChange(SettingsRoute.DATA)
+                                            onSelectTab(2)
+                                        },
+                                        index = 2,
+                                        count = 5
+                                    )
                                 }
-                            )
-                        }
-                        val g1 = listOf("RESOLUTION", "NX_HUD_1080", "NX_STRETCH", "NX_FSR")
-                        g1.forEachIndexed { idx, key ->
-                            item(key = key) { OptionCardItem(key, idx + 1, g1.size + 1, enabled = storageGranted) }
-                        }
-                        item { SectionSubheading("Graphics and performance") }
-                        val g2 = listOf(
-                            "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
-                            "NX_NO_CROWD", "NX_DISABLE_BLOOM", "NX_SHOW_FPS", "NX_SKIP_INTRO"
-                        )
-                        g2.forEachIndexed { idx, key ->
-                            item(key = key) { OptionCardItem(key, idx, g2.size, enabled = storageGranted) }
-                        }
-                    }
-                    2 -> {
-                        if (!storageGranted) {
-                            item(key = "controls_perm") { PermissionBannerCard() }
-                        }
-                        item {
-                            SectionSubheading(
-                                text = "Touch layout",
-                                topPadding = if (storageGranted) 6.dp else 12.dp
-                            )
-                        }
-                        val g1 = listOf("NX_TOUCH_SHOW", "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY")
-                        g1.forEachIndexed { idx, key ->
-                            val itemEnabled = storageGranted && (key == "NX_TOUCH_SHOW" || touchOn)
-                            item(key = key) { OptionCardItem(key, idx, g1.size + 1, enabled = itemEnabled) }
-                        }
-                        item(key = "controls_position") {
-                            ActionItemCard(
-                                title = "Controls position",
-                                primaryLabel = "Move",
-                                primaryEnabled = storageGranted && touchOn,
-                                onPrimaryClick = {
-                                    if (!hasAccess()) askAccess()
-                                    else {
-                                        save()
-                                        controlsEditorLauncher.launch(Intent(this@Launcher, ControlsEditor::class.java))
+                                item(key = "home_mods") {
+                                    val modsSub = when {
+                                        !storageGranted -> "Grant storage access to scan mods"
+                                        modList.isEmpty() -> "No mods installed"
+                                        else -> "$enabledMods of ${modList.size} mods active"
                                     }
-                                },
-                                inlineActions = isWide,
-                                index = g1.size,
-                                count = g1.size + 1
-                            )
-                        }
-                        item { SectionSubheading("Sensitivity and gamepad") }
-                        val g2 = listOf("NX_STICK_SENSITIVITY", "NX_CAMERA_SENSITIVITY", "NX_GAMEPAD_LAYOUT")
-                        g2.forEachIndexed { idx, key ->
-                            val itemEnabled = storageGranted && (key == "NX_GAMEPAD_LAYOUT" || touchOn)
-                            item(key = key) { OptionCardItem(key, idx, g2.size, enabled = itemEnabled) }
-                        }
-                        item { SectionSubheading("Six-axis motion") }
-                        val motionOn = optionMap["NX_MOTION_ENABLE"]?.isOn(picks["NX_MOTION_ENABLE"] ?: 1) ?: true
-                        val g3 = listOf(
-                            "NX_MOTION_ENABLE",
-                            "NX_MOTION_SOURCE",
-                            "NX_MOTION_SENSITIVITY"
-                        )
-                        g3.forEachIndexed { idx, key ->
-                            val itemEnabled = storageGranted && (key == "NX_MOTION_ENABLE" || motionOn)
-                            item(key = key) { OptionCardItem(key, idx, g3.size + 1, enabled = itemEnabled) }
-                        }
-                        item(key = "motion_calibrate") {
-                            ActionItemCard(
-                                title = "Calibrate & recenter gyro",
-                                subtitle = motionCalStatus,
-                                primaryLabel = if (calibratingMotion) "Calibrating..." else "Calibrate",
-                                primaryEnabled = storageGranted && motionOn && !calibratingMotion,
-                                onPrimaryClick = { calibrateMotionGyro() },
-                                secondaryLabel = "Reset",
-                                secondaryEnabled = storageGranted && motionOn && !calibratingMotion,
-                                onSecondaryClick = { resetMotionCalibration() },
-                                inlineActions = isWide,
-                                index = g3.size,
-                                count = g3.size + 1
-                            )
+                                    SegmentedActionRow(
+                                        icon = Icons.Outlined.Extension,
+                                        title = "Active mods",
+                                        subtitle = modsSub,
+                                        showChevron = true,
+                                        onRowClick = { onSelectTab(1) },
+                                        index = 3,
+                                        count = 5
+                                    )
+                                }
+                                item(key = "home_shortcut") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Outlined.AddToHomeScreen,
+                                        title = "Home-screen shortcut",
+                                        subtitle = "Create shortcut with custom icon",
+                                        showChevron = true,
+                                        onRowClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
+                                        index = 4,
+                                        count = 5
+                                    )
+                                }
+                                if (!isWide) {
+                                    item { SectionHeader("System & environment") }
+                                    item(key = "home_system_env") { SystemEnvironmentCard() }
+                                }
+                            }
+                            BottomScrollFade(showBottomFade, isWide, bottomBarInset, surfaceColor, Modifier.align(Alignment.BottomCenter))
                         }
                     }
-                    3 -> {
-                        if (!storageGranted) {
-                            item(key = "mods_perm") { PermissionBannerCard() }
-                        }
-                        item {
-                            SectionSubheading(
-                                text = "Modloader (Experimental)",
-                                topPadding = if (storageGranted) 6.dp else 12.dp
-                            )
-                        }
-                        val enabledMods = modList.count { it.enabled }
-                        val activeLooseCpk = modList.filter { it.enabled }.sumOf { it.looseCpkFiles }
-                        val activeRomfs = modList.filter { it.enabled }.sumOf { it.romfsFiles }
-                        val activeExefs = modList.filter { it.enabled }.sumOf { it.exefsPatches }
-                        val summaryTitle = when {
-                            !storageGranted -> "Storage access required"
-                            isScanningMods && modList.isEmpty() -> "Scanning mods folder..."
-                            modList.isEmpty() -> "No mods installed"
-                            else -> "$enabledMods of ${modList.size} mods enabled"
-                        }
-                        val summarySub = when {
-                            !storageGranted -> "Grant all-files access to scan Internal storage/$DATA/mods/"
-                            isScanningMods && modList.isEmpty() -> "Checking Internal storage/$DATA/mods/"
-                            modList.isEmpty() ->
-                                "Drop experimental Aemulus loose-file packages, Reloaded-II CPK mods, RomFS overlays, or ExeFS patches into Internal storage/$DATA/mods/<ModName>/"
-                            else -> {
-                                val counts = buildList {
-                                    if (activeLooseCpk > 0) add("$activeLooseCpk Aemulus CPK files")
-                                    if (activeRomfs > 0) add("$activeRomfs RomFS files")
-                                    if (activeExefs > 0) add("$activeExefs ExeFS patches")
-                                    if (isEmpty()) add("0 active override files")
-                                }.joinToString(" · ")
-                                val runNote = when {
-                                    modsModifiedSinceRun -> "Changes apply on next launch"
-                                    modLastRun != null ->
-                                        "Last launch verified ${modLastRun!!.enabledModsCount} active (${modLastRun!!.activeCpkOverrides} CPK overrides)"
-                                    else -> "Ready for next game launch"
+                }
+                1 -> {
+                    val listState = rememberLazyListState()
+                    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+                    val showBottomFade by remember(listState) { derivedStateOf { listState.canScrollForward } }
+                    val density = LocalDensity.current
+                    val haptics = LocalHapticFeedback.current
+                    val itemSpacingPx = with(density) { 2.dp.toPx() }
+                    val shadowPx = with(density) { 12.dp.toPx() }
+                    val edgeZonePx = with(density) { 72.dp.toPx() }
+                    val maxScrollPxPerSec = with(density) { 760.dp.toPx() }
+
+                    var activeDragList by remember { mutableStateOf<List<ModManager.ModItem>?>(null) }
+                    var draggingId by remember { mutableStateOf<String?>(null) }
+                    var dragOffsetY by remember { mutableStateOf(0f) }
+                    val displayedMods = activeDragList ?: modList
+
+                    fun trySwapDraggedItem() {
+                        val dragId = draggingId ?: return
+                        val list = activeDragList ?: return
+                        val curIdx = list.indexOfFirst { it.id == dragId }
+                        if (curIdx < 0) return
+                        val visible = listState.layoutInfo.visibleItemsInfo
+                        val draggedInfo = visible.firstOrNull { it.key == "mod_$dragId" } ?: return
+                        val draggedCenterY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+
+                        if (curIdx > 0) {
+                            val prevMod = list[curIdx - 1]
+                            val prevInfo = visible.firstOrNull { it.key == "mod_${prevMod.id}" }
+                            if (prevInfo != null) {
+                                val prevMid = prevInfo.offset + prevInfo.size / 2f
+                                if (draggedCenterY < prevMid) {
+                                    val mutable = list.toMutableList()
+                                    val item = mutable.removeAt(curIdx)
+                                    mutable.add(curIdx - 1, item)
+                                    activeDragList = mutable
+                                    dragOffsetY += prevInfo.size + itemSpacingPx
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    return
                                 }
-                                "$counts · $runNote"
                             }
                         }
-                        val overviewCardCount = if (modList.isNotEmpty()) 2 else 1
-                        item(key = "mods_overview") {
-                            ActionItemCard(
-                                title = summaryTitle,
-                                subtitle = summarySub,
-                                primaryLabel = "Import .zip",
-                                primaryEnabled = storageGranted && !isScanningMods,
-                                onPrimaryClick = {
-                                    if (!hasAccess()) askAccess()
-                                    else pickModZipLauncher.launch(openDocIntent("*/*"))
-                                },
-                                secondaryLabel = "Refresh",
-                                secondaryEnabled = storageGranted && !isScanningMods,
-                                onSecondaryClick = { refresh() },
-                                inlineActions = isWide,
-                                index = 0,
-                                count = overviewCardCount
-                            )
+                        if (curIdx < list.lastIndex) {
+                            val nextMod = list[curIdx + 1]
+                            val nextInfo = visible.firstOrNull { it.key == "mod_${nextMod.id}" }
+                            if (nextInfo != null) {
+                                val nextMid = nextInfo.offset + nextInfo.size / 2f
+                                if (draggedCenterY > nextMid) {
+                                    val mutable = list.toMutableList()
+                                    val item = mutable.removeAt(curIdx)
+                                    mutable.add(curIdx + 1, item)
+                                    activeDragList = mutable
+                                    dragOffsetY -= nextInfo.size + itemSpacingPx
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
                         }
-                        if (modList.isNotEmpty()) {
-                            val allOn = enabledMods == modList.size
-                            val anyOn = enabledMods > 0
-                            item(key = "mods_bulk_toggle") {
-                                ActionItemCard(
-                                    title = "Quick toggle",
-                                    subtitle = "Folder: Internal storage/$DATA/mods/",
-                                    primaryLabel = "Enable all",
-                                    primaryEnabled = storageGranted && !allOn,
-                                    primaryTonal = false,
-                                    onPrimaryClick = { setAllMods(true) },
-                                    secondaryLabel = "Disable all",
-                                    secondaryEnabled = storageGranted && anyOn,
-                                    onSecondaryClick = { setAllMods(false) },
-                                    inlineActions = isWide,
-                                    index = 1,
-                                    count = overviewCardCount
+                    }
+
+                    LaunchedEffect(draggingId) {
+                        val dragId = draggingId ?: return@LaunchedEffect
+                        var lastNanos = 0L
+                        while (draggingId == dragId) {
+                            withFrameNanos { frameNanos ->
+                                val dt = if (lastNanos == 0L) 0f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+                                lastNanos = frameNanos
+                                val layout = listState.layoutInfo
+                                val draggedInfo = layout.visibleItemsInfo.firstOrNull { it.key == "mod_$dragId" }
+                                if (draggedInfo != null && dt > 0f) {
+                                    val centerY = draggedInfo.offset + dragOffsetY + draggedInfo.size / 2f
+                                    val vpTop = layout.viewportStartOffset.toFloat()
+                                    val vpBottom = layout.viewportEndOffset.toFloat()
+                                    val scrollDelta = when {
+                                        centerY < vpTop + edgeZonePx && listState.canScrollBackward -> {
+                                            val proximity = ((vpTop + edgeZonePx - centerY) / edgeZonePx).coerceIn(0f, 1f)
+                                            -maxScrollPxPerSec * proximity * dt
+                                        }
+                                        centerY > vpBottom - edgeZonePx && listState.canScrollForward -> {
+                                            val proximity = ((centerY - (vpBottom - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                                            maxScrollPxPerSec * proximity * dt
+                                        }
+                                        else -> 0f
+                                    }
+                                    if (scrollDelta != 0f) {
+                                        val consumed = listState.dispatchRawDelta(scrollDelta)
+                                        dragOffsetY += consumed
+                                        trySwapDraggedItem()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val cpkFiles = displayedMods.sumOf { it.looseCpkFiles }
+                    val totalFiles = displayedMods.sumOf { it.totalModFiles }
+                    val runOverrides = modLastRun?.activeCpkOverrides ?: 0
+                    val displayedEnabled = displayedMods.count { it.enabled }
+                    val summaryCounts = buildString {
+                        if (displayedMods.isEmpty()) {
+                            append("Place Aemulus / Reloaded-II mods or import a .zip")
+                        } else {
+                            append("$cpkFiles CPK ${if (cpkFiles == 1) "file" else "files"}")
+                            if (totalFiles > cpkFiles) append(" · ${totalFiles - cpkFiles} RomFS/ExeFS")
+                            if (!modsModifiedSinceRun && modLastRun != null) {
+                                append(" · $runOverrides overrides")
+                            } else if (modsModifiedSinceRun) {
+                                append(" · Changes apply on next launch")
+                            }
+                        }
+                    }
+                    var showOverflow by remember { mutableStateOf(false) }
+
+                    Scaffold(
+                        containerColor = surfaceColor,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        topBar = {
+                            LargeTopAppBar(
+                                title = { Text("Mods") },
+                                scrollBehavior = scrollBehavior,
+                                windowInsets = TopAppBarDefaults.windowInsets,
+                                colors = TopAppBarDefaults.largeTopAppBarColors(
+                                    containerColor = surfaceColor,
+                                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                 )
-                            }
-                            item {
-                                SectionSubheading("Load order (top overrides bottom)")
-                            }
-                            modList.forEachIndexed { idx, mod ->
-                                item(key = "mod_${mod.id}") {
-                                    ModPackageCard(
-                                        mod = mod,
-                                        priorityRank = idx + 1,
-                                        index = idx,
-                                        count = modList.size,
-                                        enabled = storageGranted,
-                                        pendingReload = modsModifiedSinceRun,
-                                        canMoveUp = idx > 0,
-                                        canMoveDown = idx < modList.lastIndex,
-                                        onToggle = { on -> toggleMod(mod.id, on) },
-                                        onMoveUp = { moveMod(idx, -1) },
-                                        onMoveDown = { moveMod(idx, +1) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    4 -> {
-                        item {
-                            SectionSubheading(
-                                text = "Saves",
-                                topPadding = 6.dp
                             )
-                        }
-                        item(key = "saves_card") {
-                            ActionItemCard(
-                                title = "Saves",
-                                subtitle = savesSubtitle,
-                                primaryLabel = "Import",
-                                onPrimaryClick = {
-                                    if (!hasAccess()) askAccess() else showSaveImportDialog = true
-                                },
-                                secondaryLabel = "Export",
-                                secondaryEnabled = storageGranted && hasSaves,
-                                onSecondaryClick = {
-                                    if (!hasAccess()) askAccess() else exportSaves()
-                                },
-                                inlineActions = isWide,
-                                index = 0,
-                                count = 1
-                            )
-                        }
-                        item { SectionSubheading("System and tools") }
-                        item(key = "gpu_driver_card") {
-                            ActionItemCard(
-                                title = "GPU driver",
-                                subtitle = driverSubtitle,
-                                primaryLabel = "Import",
-                                onPrimaryClick = { pickDriverLauncher.launch(openDocIntent("*/*")) },
-                                secondaryLabel = "Remove",
-                                secondaryEnabled = hasCustomDriver,
-                                onSecondaryClick = { removeDriver() },
-                                inlineActions = isWide,
-                                index = 0,
-                                count = 3
-                            )
-                        }
-                        item(key = "debug_logs_card") {
-                            ActionItemCard(
-                                title = "Debug logs",
-                                primaryLabel = "Export logs",
-                                onPrimaryClick = {
-                                    if (!hasAccess()) askAccess() else exportLogs()
-                                },
-                                inlineActions = isWide,
-                                index = 1,
-                                count = 3
-                            )
-                        }
-                        item(key = "ota_update_card") {
-                            val currentVer = remember { appVersionName() }
-                            val (otaSub, otaBtn, otaEnabled) = when (val st = otaState) {
-                                is OtaState.Idle -> Triple("Current: v$currentVer", "Check", true)
-                                is OtaState.Checking -> Triple("Current: v$currentVer · Checking…", "Checking…", false)
-                                is OtaState.UpToDate -> Triple("Current: v$currentVer · Up to date", "Check", true)
-                                is OtaState.Available -> Triple("Current: v$currentVer · ${st.release.tagName} available", "Update", true)
-                                is OtaState.Downloading -> Triple("Downloading ${st.release.tagName} (${st.progressPct}%)", "${st.progressPct}%", false)
-                                is OtaState.Error -> Triple("Current: v$currentVer · ${st.message}", "Retry", true)
-                            }
-                            ActionItemCard(
-                                title = "App updates",
-                                subtitle = otaSub,
-                                primaryLabel = otaBtn,
-                                primaryEnabled = otaEnabled,
-                                onPrimaryClick = {
-                                    when (val st = otaState) {
-                                        is OtaState.Available -> pendingOtaDialog = st.release
-                                        else -> checkOtaUpdates(interactive = true)
-                                    }
-                                },
-                                inlineActions = isWide,
-                                index = 2,
-                                count = 3
-                            )
-                        }
-                    }
-                }
-                }
-                if (showBottomFade) {
-                    Box(
+                        },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(bottom = if (isWide) 0.dp else bottomBarInset)
-                            .height(if (isWide) 28.dp + bottomBarInset else 28.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, surfaceColor)
-                                )
-                            )
-                    )
+                            .fillMaxSize()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    ) { innerTopPad ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(surfaceColor)
+                                .clipToBounds()
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = endContentPadding,
+                                    top = innerTopPad.calculateTopPadding() + 4.dp,
+                                    bottom = bottomContentPadding + 88.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                item(key = "mods_summary_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(18.dp)
+                                        ) {
+                                            Text(
+                                                text = if (displayedMods.isEmpty()) {
+                                                    "No mods installed"
+                                                } else {
+                                                    "$displayedEnabled of ${displayedMods.size} mods active"
+                                                },
+                                                style = MaterialTheme.typography.titleLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = summaryCounts,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Internal storage/$DATA/mods/",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = LocalP5rColors.current.disabledText,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                            Spacer(Modifier.height(14.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        if (!hasAccess()) askAccess()
+                                                        else pickModZipLauncher.launch(openDocIntent("*/*"))
+                                                    },
+                                                    enabled = storageGranted && !isScanningMods,
+                                                    shape = ActionButtonShape,
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(40.dp)
+                                                ) {
+                                                    Text("Import .zip", style = MaterialTheme.typography.labelLarge)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { refresh() },
+                                                    enabled = storageGranted && !isScanningMods,
+                                                    shape = ActionButtonShape,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(40.dp)
+                                                ) {
+                                                    Text("Refresh", style = MaterialTheme.typography.labelLarge)
+                                                }
+                                                if (displayedMods.isNotEmpty()) {
+                                                    Spacer(Modifier.weight(1f))
+                                                    val allOn = displayedEnabled == displayedMods.size
+                                                    val anyOn = displayedEnabled > 0
+                                                    Box {
+                                                        IconButton(onClick = { showOverflow = true }) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.MoreVert,
+                                                                contentDescription = "More mod actions"
+                                                            )
+                                                        }
+                                                        DropdownMenu(
+                                                            expanded = showOverflow,
+                                                            onDismissRequest = { showOverflow = false },
+                                                            shape = RoundedCornerShape(16.dp),
+                                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        ) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("Enable all") },
+                                                                enabled = storageGranted && !allOn,
+                                                                onClick = {
+                                                                    showOverflow = false
+                                                                    setAllMods(true)
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                text = { Text("Disable all") },
+                                                                enabled = storageGranted && anyOn,
+                                                                onClick = {
+                                                                    showOverflow = false
+                                                                    setAllMods(false)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (displayedMods.isNotEmpty()) {
+                                    item(key = "mods_load_order_header") { SectionHeader("Load order") }
+                                    displayedMods.forEachIndexed { idx, mod ->
+                                        item(key = "mod_${mod.id}") {
+                                            val isDragging = draggingId == mod.id
+                                            val warning = if (storageGranted && mod.totalModFiles == 0) "Empty" else null
+                                            val rowMod = if (isDragging) {
+                                                Modifier
+                                                    .zIndex(1f)
+                                                    .graphicsLayer {
+                                                        translationY = dragOffsetY
+                                                        scaleX = 1.02f
+                                                        scaleY = 1.02f
+                                                        shadowElevation = shadowPx
+                                                    }
+                                            } else {
+                                                Modifier.animateItem()
+                                            }
+                                            val dragMod = Modifier.pointerInput(mod.id, storageGranted) {
+                                                if (!storageGranted) return@pointerInput
+                                                detectDragGestures(
+                                                    onDragStart = {
+                                                        activeDragList = modList
+                                                        draggingId = mod.id
+                                                        dragOffsetY = 0f
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    },
+                                                    onDragEnd = {
+                                                        activeDragList?.let { persistModOrder(it) }
+                                                        activeDragList = null
+                                                        draggingId = null
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        activeDragList?.let { persistModOrder(it) }
+                                                        activeDragList = null
+                                                        draggingId = null
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetY += dragAmount.y
+                                                        trySwapDraggedItem()
+                                                    }
+                                                )
+                                            }
+                                            SegmentedModRow(
+                                                mod = mod,
+                                                priorityRank = idx + 1,
+                                                index = idx,
+                                                count = displayedMods.size,
+                                                enabled = storageGranted,
+                                                warningText = warning,
+                                                canMoveUp = idx > 0,
+                                                canMoveDown = idx < displayedMods.lastIndex,
+                                                onToggle = { on -> toggleMod(mod.id, on) },
+                                                onMoveUp = { moveMod(idx, -1) },
+                                                onMoveDown = { moveMod(idx, +1) },
+                                                rowModifier = rowMod,
+                                                dragHandleModifier = dragMod,
+                                                isDragging = isDragging
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            BottomScrollFade(showBottomFade, isWide, bottomBarInset, surfaceColor, Modifier.align(Alignment.BottomCenter))
+                        }
+                    }
+                }
+                2 -> {
+                    AnimatedContent(
+                        targetState = settingsRoute,
+                        transitionSpec = {
+                            val forward = targetState != SettingsRoute.ROOT
+                            (slideInHorizontally(tween(220)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(180)))
+                                .togetherWith(slideOutHorizontally(tween(200)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(150)))
+                        },
+                        label = "settingsSubScreen",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(surfaceColor)
+                            .clipToBounds()
+                    ) { route ->
+                        val listState = rememberLazyListState()
+                        val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+                        val showBottomFade by remember(listState) { derivedStateOf { listState.canScrollForward } }
+                        val barTitle = when (route) {
+                            SettingsRoute.ROOT -> "Settings"
+                            SettingsRoute.DISPLAY -> "Resolution & Graphics"
+                            SettingsRoute.CONTROLS -> "Touch & Six-axis motion"
+                            SettingsRoute.DATA -> "Data & Saves"
+                        }
+
+                        Scaffold(
+                            containerColor = surfaceColor,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            topBar = {
+                                if (route == SettingsRoute.ROOT) {
+                                    LargeTopAppBar(
+                                        title = { Text(barTitle) },
+                                        scrollBehavior = scrollBehavior,
+                                        windowInsets = TopAppBarDefaults.windowInsets,
+                                        colors = TopAppBarDefaults.largeTopAppBarColors(
+                                            containerColor = surfaceColor,
+                                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                        )
+                                    )
+                                } else {
+                                    MediumTopAppBar(
+                                        title = { Text(barTitle) },
+                                        navigationIcon = {
+                                            IconButton(onClick = { onSettingsRouteChange(SettingsRoute.ROOT) }) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                    contentDescription = "Back"
+                                                )
+                                            }
+                                        },
+                                        scrollBehavior = scrollBehavior,
+                                        windowInsets = TopAppBarDefaults.windowInsets,
+                                        colors = TopAppBarDefaults.mediumTopAppBarColors(
+                                            containerColor = surfaceColor,
+                                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        ) { innerTopPad ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(surfaceColor)
+                                    .clipToBounds()
+                            ) {
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = endContentPadding,
+                                        top = innerTopPad.calculateTopPadding() + 4.dp,
+                                        bottom = bottomContentPadding
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    when (route) {
+                                        SettingsRoute.ROOT -> {
+                                            if (!storageGranted) {
+                                                item(key = "settings_perm") { PermissionBannerCard() }
+                                            }
+                                            item {
+                                                SectionHeader(
+                                                    text = "Display",
+                                                    topPadding = 6.dp
+                                                )
+                                            }
+                                            item(key = "settings_theme") {
+                                                SegmentedDropdownRow(
+                                                    icon = Icons.Rounded.Palette,
+                                                    title = "App theme",
+                                                    labels = listOf("Dark", "Light", "System default"),
+                                                    selectedIndex = themeMode.ordinal,
+                                                    index = 0,
+                                                    count = 4,
+                                                    onSelect = { idx ->
+                                                        val chosen = AppThemeMode.entries[idx]
+                                                        themeMode = chosen
+                                                        AppThemeMode.save(this@Launcher, chosen)
+                                                    }
+                                                )
+                                            }
+                                            item(key = "settings_res_gfx_nav") {
+                                                val resVal = optionLabel("RESOLUTION")
+                                                val gfxVal = optionLabel("GRAPHICS")
+                                                val fpsVal = if (optionValue("NX_FPS_CAP") == "60") "60 fps" else "30 fps"
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.DisplaySettings,
+                                                    title = "Resolution & Graphics",
+                                                    subtitle = "$resVal · $gfxVal · $fpsVal",
+                                                    showChevron = true,
+                                                    onRowClick = { onSettingsRouteChange(SettingsRoute.DISPLAY) },
+                                                    index = 1,
+                                                    count = 4
+                                                )
+                                            }
+                                            item(key = "settings_fsr") {
+                                                OptionSegmentedRow(
+                                                    key = "NX_FSR",
+                                                    icon = Icons.Rounded.AutoAwesome,
+                                                    subtitleOverride = "Upscale game output cleanly",
+                                                    enabled = storageGranted,
+                                                    index = 2,
+                                                    count = 4
+                                                )
+                                            }
+                                            item(key = "settings_skip_intro") {
+                                                OptionSegmentedRow(
+                                                    key = "NX_SKIP_INTRO",
+                                                    icon = Icons.Rounded.FastForward,
+                                                    subtitleOverride = "Jump straight to the title screen",
+                                                    enabled = storageGranted,
+                                                    index = 3,
+                                                    count = 4
+                                                )
+                                            }
+
+                                            item { SectionHeader("Controls & Motion") }
+                                            item(key = "settings_touch_show") {
+                                                OptionSegmentedRow(
+                                                    key = "NX_TOUCH_SHOW",
+                                                    icon = Icons.Rounded.TouchApp,
+                                                    subtitleOverride = "Show and respond to touch controls",
+                                                    enabled = storageGranted,
+                                                    index = 0,
+                                                    count = 2
+                                                )
+                                            }
+                                            item(key = "settings_controls_nav") {
+                                                val srcLabel = when (optionValue("NX_MOTION_SOURCE")) {
+                                                    "1" -> "Device"
+                                                    "2" -> "Bluetooth"
+                                                    "3" -> "Virtual"
+                                                    else -> "Auto"
+                                                }
+                                                val sensLabel = optionLabel("NX_MOTION_SENSITIVITY")
+                                                val motionSummary = if (motionOn) {
+                                                    "$srcLabel · $sensLabel sensitivity"
+                                                } else {
+                                                    "Touch layout · Motion off"
+                                                }
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.Sensors,
+                                                    title = "Touch & Six-axis motion",
+                                                    subtitle = motionSummary,
+                                                    showChevron = true,
+                                                    onRowClick = { onSettingsRouteChange(SettingsRoute.CONTROLS) },
+                                                    index = 1,
+                                                    count = 2
+                                                )
+                                            }
+
+                                            item { SectionHeader("Data & Saves") }
+                                            item(key = "settings_data_nav") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.Save,
+                                                    title = "Saves & Debug logs",
+                                                    subtitle = "$savesSubtitle · Export logs",
+                                                    showChevron = true,
+                                                    onRowClick = { onSettingsRouteChange(SettingsRoute.DATA) },
+                                                    index = 0,
+                                                    count = 2
+                                                )
+                                            }
+                                            item(key = "settings_ota") {
+                                                val currentVer = remember { appVersionName() }
+                                                val (otaSub, otaBtn, otaEnabled) = when (val st = otaState) {
+                                                    is OtaState.Idle -> Triple("Current: v$currentVer", "Check", true)
+                                                    is OtaState.Checking -> Triple("Current: v$currentVer · Checking…", "Checking…", false)
+                                                    is OtaState.UpToDate -> Triple("Current: v$currentVer · Up to date", "Check", true)
+                                                    is OtaState.Available -> Triple("Current: v$currentVer · ${st.release.tagName} available", "Update", true)
+                                                    is OtaState.Downloading -> Triple("Downloading ${st.release.tagName} (${st.progressPct}%)", "${st.progressPct}%", false)
+                                                    is OtaState.Error -> Triple("Current: v$currentVer · ${st.message}", "Retry", true)
+                                                }
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.SystemUpdate,
+                                                    title = "App updates",
+                                                    subtitle = otaSub,
+                                                    primaryLabel = otaBtn,
+                                                    primaryEnabled = otaEnabled,
+                                                    onPrimaryClick = {
+                                                        when (val st = otaState) {
+                                                            is OtaState.Available -> pendingOtaDialog = st.release
+                                                            else -> checkOtaUpdates(interactive = true)
+                                                        }
+                                                    },
+                                                    index = 1,
+                                                    count = 2
+                                                )
+                                            }
+                                        }
+                                        SettingsRoute.DISPLAY -> {
+                                            item { SectionHeader("Output", topPadding = 6.dp) }
+                                            item(key = "sub_res") {
+                                                OptionSegmentedRow("RESOLUTION", Icons.Rounded.AspectRatio, enabled = storageGranted, index = 0, count = 5)
+                                            }
+                                            item(key = "sub_hud") {
+                                                OptionSegmentedRow("NX_HUD_1080", Icons.Rounded.Tv, enabled = storageGranted, index = 1, count = 5)
+                                            }
+                                            item(key = "sub_gfx") {
+                                                OptionSegmentedRow("GRAPHICS", Icons.Rounded.HighQuality, titleOverride = "Graphics quality", enabled = storageGranted, index = 2, count = 5)
+                                            }
+                                            item(key = "sub_fps") {
+                                                OptionSegmentedRow("NX_FPS_CAP", Icons.Rounded.Speed, enabled = storageGranted, index = 3, count = 5)
+                                            }
+                                            item(key = "sub_shadows") {
+                                                OptionSegmentedRow("NX_SHADOWS", Icons.Rounded.BrightnessMedium, enabled = storageGranted, index = 4, count = 5)
+                                            }
+                                            item { SectionHeader("Effects & Performance") }
+                                            item(key = "sub_stretch") {
+                                                OptionSegmentedRow("NX_STRETCH", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 4)
+                                            }
+                                            item(key = "sub_crowd") {
+                                                OptionSegmentedRow("NX_NO_CROWD", Icons.Rounded.Groups, enabled = storageGranted, index = 1, count = 4)
+                                            }
+                                            item(key = "sub_bloom") {
+                                                OptionSegmentedRow("NX_DISABLE_BLOOM", Icons.Rounded.WbSunny, enabled = storageGranted, index = 2, count = 4)
+                                            }
+                                            item(key = "sub_show_fps") {
+                                                OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 3, count = 4)
+                                            }
+                                        }
+                                        SettingsRoute.CONTROLS -> {
+                                            item { SectionHeader("Touch layout", topPadding = 6.dp) }
+                                            item(key = "sub_touch_hide") {
+                                                OptionSegmentedRow("NX_TOUCH_HIDE", Icons.Rounded.VisibilityOff, enabled = storageGranted && touchOn, index = 0, count = 6)
+                                            }
+                                            item(key = "sub_touch_size") {
+                                                OptionSegmentedRow("NX_TOUCH_SIZE", Icons.Rounded.FormatSize, enabled = storageGranted && touchOn, index = 1, count = 6)
+                                            }
+                                            item(key = "sub_touch_opacity") {
+                                                OptionSegmentedRow("NX_TOUCH_OPACITY", Icons.Rounded.Opacity, enabled = storageGranted && touchOn, index = 2, count = 6)
+                                            }
+                                            item(key = "sub_controls_pos") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.OpenWith,
+                                                    title = "Controls position",
+                                                    subtitle = "Move and resize individual touch buttons",
+                                                    primaryLabel = "Move",
+                                                    primaryOutlined = true,
+                                                    primaryEnabled = storageGranted && touchOn,
+                                                    onPrimaryClick = {
+                                                        if (!hasAccess()) askAccess()
+                                                        else {
+                                                            save()
+                                                            controlsEditorLauncher.launch(Intent(this@Launcher, ControlsEditor::class.java))
+                                                        }
+                                                    },
+                                                    enabled = storageGranted && touchOn,
+                                                    index = 3,
+                                                    count = 6
+                                                )
+                                            }
+                                            item(key = "sub_stick_sens") {
+                                                OptionSegmentedRow("NX_STICK_SENSITIVITY", Icons.Rounded.Gamepad, enabled = storageGranted && touchOn, index = 4, count = 6)
+                                            }
+                                            item(key = "sub_cam_sens") {
+                                                OptionSegmentedRow("NX_CAMERA_SENSITIVITY", Icons.Rounded.ScreenRotation, enabled = storageGranted && touchOn, index = 5, count = 6)
+                                            }
+                                            item { SectionHeader("Gamepad") }
+                                            item(key = "sub_gamepad_layout") {
+                                                OptionSegmentedRow("NX_GAMEPAD_LAYOUT", Icons.Rounded.SportsEsports, enabled = storageGranted, index = 0, count = 1)
+                                            }
+                                            item { SectionHeader("Six-axis motion") }
+                                            item(key = "sub_motion_enable") {
+                                                OptionSegmentedRow("NX_MOTION_ENABLE", Icons.Rounded.Sensors, enabled = storageGranted, index = 0, count = 4)
+                                            }
+                                            item(key = "sub_motion_source") {
+                                                OptionSegmentedRow(
+                                                    key = "NX_MOTION_SOURCE",
+                                                    icon = Icons.Rounded.Tune,
+                                                    labelsOverride = listOf(
+                                                        "Auto (Controller → Device)",
+                                                        "Device sensors (Gyro + Accel)",
+                                                        "Bluetooth controller gyro",
+                                                        "Virtual (Stick / Touch drag)"
+                                                    ),
+                                                    enabled = storageGranted && motionOn,
+                                                    index = 1,
+                                                    count = 4
+                                                )
+                                            }
+                                            item(key = "sub_motion_sens") {
+                                                OptionSegmentedRow("NX_MOTION_SENSITIVITY", Icons.Rounded.Speed, enabled = storageGranted && motionOn, index = 2, count = 4)
+                                            }
+                                            item(key = "sub_motion_cal") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.MyLocation,
+                                                    title = "Calibrate & recenter gyro",
+                                                    subtitle = "Place device still · L3+R3 recenters in-game",
+                                                    primaryLabel = if (calibratingMotion) "Calibrating…" else "Calibrate",
+                                                    primaryEnabled = storageGranted && motionOn && !calibratingMotion,
+                                                    onPrimaryClick = { calibrateMotionGyro() },
+                                                    secondaryLabel = "Reset",
+                                                    secondaryEnabled = storageGranted && motionOn && !calibratingMotion,
+                                                    onSecondaryClick = { resetMotionCalibration() },
+                                                    enabled = storageGranted && motionOn,
+                                                    index = 3,
+                                                    count = 4
+                                                )
+                                            }
+                                        }
+                                        SettingsRoute.DATA -> {
+                                            item { SectionHeader("Saves & System", topPadding = 6.dp) }
+                                            item(key = "sub_saves") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.Save,
+                                                    title = "Saves",
+                                                    subtitle = savesSubtitle,
+                                                    primaryLabel = "Import",
+                                                    onPrimaryClick = {
+                                                        if (!hasAccess()) askAccess() else showSaveImportDialog = true
+                                                    },
+                                                    secondaryLabel = "Export",
+                                                    secondaryEnabled = storageGranted && hasSaves,
+                                                    onSecondaryClick = {
+                                                        if (!hasAccess()) askAccess() else exportSaves()
+                                                    },
+                                                    index = 0,
+                                                    count = 3
+                                                )
+                                            }
+                                            item(key = "sub_driver") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.Memory,
+                                                    title = "GPU driver",
+                                                    subtitle = driverSubtitle,
+                                                    primaryLabel = "Import",
+                                                    onPrimaryClick = { pickDriverLauncher.launch(openDocIntent("*/*")) },
+                                                    secondaryLabel = "Remove",
+                                                    secondaryEnabled = hasCustomDriver,
+                                                    onSecondaryClick = { removeDriver() },
+                                                    index = 1,
+                                                    count = 3
+                                                )
+                                            }
+                                            item(key = "sub_logs") {
+                                                SegmentedActionRow(
+                                                    icon = Icons.Rounded.BugReport,
+                                                    title = "Debug logs",
+                                                    subtitle = "Share runtime logs for troubleshooting",
+                                                    primaryLabel = "Export logs",
+                                                    onPrimaryClick = {
+                                                        if (!hasAccess()) askAccess() else exportLogs()
+                                                    },
+                                                    index = 2,
+                                                    count = 3
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                BottomScrollFade(showBottomFade, isWide, bottomBarInset, surfaceColor, Modifier.align(Alignment.BottomCenter))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     @Composable
-    private fun OptionCardItem(key: String, index: Int, count: Int, enabled: Boolean = true) {
+    private fun SubScreenTopBar(title: String, onBack: () -> Unit) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 8.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back"
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+    }
+
+    @Composable
+    private fun BottomScrollFade(
+        visible: Boolean,
+        isWide: Boolean,
+        bottomBarInset: Dp,
+        surfaceColor: Color,
+        modifier: Modifier = Modifier
+    ) {
+        if (!visible) return
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(bottom = if (isWide) 0.dp else bottomBarInset)
+                .height(if (isWide) 28.dp + bottomBarInset else 28.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, surfaceColor)
+                    )
+                )
+        )
+    }
+
+    private fun optionValue(key: String): String {
+        val def = optionMap[key] ?: return ""
+        val pick = picks[key] ?: def.defaultPick
+        return def.values.getOrElse(pick) { "" }
+    }
+
+    private fun optionLabel(key: String): String {
+        val def = optionMap[key] ?: return ""
+        val pick = picks[key] ?: def.defaultPick
+        return def.labelAt(pick).replace("\n", " ")
+    }
+
+    @Composable
+    private fun OptionSegmentedRow(
+        key: String,
+        icon: ImageVector,
+        titleOverride: String? = null,
+        subtitleOverride: String? = null,
+        labelsOverride: List<String>? = null,
+        enabled: Boolean = true,
+        index: Int,
+        count: Int
+    ) {
         val def = optionMap[key] ?: return
         val pick = picks[key] ?: def.defaultPick
-        val title = remember(key) { def.en }
-        val sub = remember(key) { def.subtitleEn }
-        val labels = remember(key) { def.labels() }
+        val title = titleOverride ?: remember(key) { def.en }
+        val sub = subtitleOverride ?: remember(key) { def.subtitleEn }
+        val labels = labelsOverride ?: remember(key) { def.labels().map { it.replace("\n", " ") } }
 
-        when {
-            def.isSwitch -> SwitchSettingCard(
+        if (def.isSwitch) {
+            SegmentedSwitchRow(
+                icon = icon,
                 title = title,
                 subtitle = sub,
                 checked = def.isOn(pick),
@@ -1606,22 +2169,11 @@ class Launcher : ComponentActivity() {
                     save()
                 }
             )
-            def.values.size <= 4 -> ConnectedChoiceCard(
+        } else {
+            SegmentedDropdownRow(
+                icon = icon,
                 title = title,
                 subtitle = sub,
-                labels = labels,
-                selectedIndex = pick,
-                enabled = enabled,
-                index = index,
-                count = count,
-                columnsPerRow = def.columnsPerRow,
-                onSelect = { selected ->
-                    picks[key] = selected
-                    save()
-                }
-            )
-            else -> PickerSettingCard(
-                title = title,
                 labels = labels,
                 selectedIndex = pick,
                 enabled = enabled,
@@ -1734,8 +2286,9 @@ class Launcher : ComponentActivity() {
                 }
                 savesSubtitle = when {
                     !anySaveFiles -> "No saves yet"
-                    slotCount > 0 -> Lang.f("%d save slots", slotCount)
-                    else -> "system settings only"
+                    slotCount == 1 -> "1 save slot"
+                    slotCount > 1 -> Lang.f("%d save slots", slotCount)
+                    else -> "System settings only"
                 }
 
                 var ready = false
@@ -2190,6 +2743,13 @@ class Launcher : ComponentActivity() {
         } else {
             tell("Modloader", "Could not save Internal storage/$DATA/mods/mods.txt.")
         }
+    }
+
+    private fun persistModOrder(ordered: List<ModManager.ModItem>) {
+        if (!hasAccess()) return
+        modList = ordered
+        modsModifiedSinceRun = true
+        ModManager.writeManifest(ordered)
     }
 
     private fun moveMod(index: Int, delta: Int) {

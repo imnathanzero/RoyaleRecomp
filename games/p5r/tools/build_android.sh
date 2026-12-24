@@ -21,7 +21,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+tp="$root/private/third_party"
+if [ -z "${JAVA_HOME:-}" ] && [ -x "$tp/jdk/bin/java" ]; then
+    export JAVA_HOME="$tp/jdk"
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+if [ ! -d "$sdk/ndk/28.2.13676358" ] && [ -d "$tp/android-sdk/ndk/28.2.13676358" ]; then
+    sdk="$tp/android-sdk"
+fi
 ndk="$sdk/ndk/28.2.13676358"
 bt="$sdk/build-tools/35.0.0"
 for p in "$ndk" "$bt"; do [ -e "$p" ] || { echo "missing $p" >&2; exit 1; }; done
@@ -39,12 +48,36 @@ out="$priv/apk_nce"
 jnilibs="$priv/jniLibs/arm64-v8a"
 harness="$root/private/build/spirv_harness_android/libspirvharness.so"
 if [ ! -f "$harness" ]; then
-    echo "missing $harness" >&2
-    echo "build it once: docker run --rm -v \"$root:/src\" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh games/p5r/tools/build_harness_android.sh" >&2
-    exit 1
+    dotnet_bin="$(command -v dotnet || true)"
+    [ -n "$dotnet_bin" ] || [ ! -x "$tp/dotnet/dotnet" ] || dotnet_bin="$tp/dotnet/dotnet"
+    if [ -n "$dotnet_bin" ]; then
+        if [ ! -d "$tp/ryubing/src/Ryujinx.Graphics.Shader" ]; then
+            echo "Fetching Ryubing shader translator into $tp/ryubing..."
+            mkdir -p "$tp/ryubing"
+            curl -fSL "https://codeberg.org/Software_arch/Ryubing/archive/a82350bb77.tar.gz" | tar -xz -C "$tp/ryubing" --strip-components=1
+        fi
+        echo "Building libspirvharness.so via NativeAOT..."
+        host_tag="$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64"
+        mkdir -p "$(dirname "$harness")"
+        DOTNET_CLI_TELEMETRY_OPTOUT=1 PATH="$(dirname "$dotnet_bin"):$ndk/toolchains/llvm/prebuilt/$host_tag/bin:$PATH" \
+            "$dotnet_bin" publish "$root/tools/maxwell/spirv_harness/SpirvHarness.csproj" -c Release -r linux-bionic-arm64 \
+            -p:NxBuildDir=spirv_harness_android -p:PublishAot=true -p:NativeLib=Shared -p:OutputType=Library \
+            -p:DisableUnsupportedError=true -p:PublishAotUsingRuntimePack=true \
+            -p:CppCompilerAndLinker=aarch64-linux-android29-clang -p:ObjCopyName=llvm-objcopy \
+            -p:StripSymbols=true -o "$(dirname "$harness")/publish"
+        cp "$(dirname "$harness")/publish/spirv_harness.so" "$harness"
+    else
+        echo "missing $harness (install .NET 10 SDK or run: docker run --rm -v \"$root:/src\" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh games/p5r/tools/build_harness_android.sh)" >&2
+        exit 1
+    fi
 fi
 
-export VULKAN_SDK="${VULKAN_SDK:-$root/private/third_party/Vulkan-Headers-1.4.357}"
+export VULKAN_SDK="${VULKAN_SDK:-$tp/Vulkan-Headers-1.4.357}"
+if [ ! -d "$VULKAN_SDK" ] && [ "$VULKAN_SDK" = "$tp/Vulkan-Headers-1.4.357" ]; then
+    echo "Fetching Vulkan-Headers 1.4.357 into $tp..."
+    mkdir -p "$tp"
+    curl -fSL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.357.tar.gz" | tar -xz -C "$tp"
+fi
 if [ ! -d "$VULKAN_SDK/Include" ] && [ -d "$VULKAN_SDK/include" ]; then
     vulkan_stage="$priv/vulkan-sdk"
     mkdir -p "$vulkan_stage"

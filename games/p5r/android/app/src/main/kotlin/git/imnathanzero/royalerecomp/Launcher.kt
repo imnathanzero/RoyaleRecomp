@@ -380,7 +380,14 @@ class Launcher : ComponentActivity() {
         OptionDef(
             "NX_SHOW_FPS", "FPS counter",
             listOf("0", "1"), listOf("Off", "On"),
-            0, isSwitch = true, switchOnValue = "1"
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Show native FPS and frametime capsule"
+        ),
+        OptionDef(
+            "NX_HUD_POS", "FPS position",
+            listOf("tl", "tc", "tr", "bl", "bc", "br"),
+            listOf("Top-Left", "Top-Center", "Top-Right", "Bottom-Left", "Bottom-Center", "Bottom-Right"),
+            0
         ),
         OptionDef(
             "NX_SKIP_INTRO", "Skip intro",
@@ -587,7 +594,7 @@ class Launcher : ComponentActivity() {
     private val displayOptionKeys = listOf(
         "RESOLUTION", "NX_HUD_1080", "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
         "NX_STRETCH", "NX_P5R_DIST_CULL", "NX_NO_CROWD",
-        "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
+        "NX_DISABLE_BLOOM", "NX_SHOW_FPS", "NX_HUD_POS"
     )
     private val controlsOptionKeys = listOf(
         "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY",
@@ -2581,6 +2588,12 @@ class Launcher : ComponentActivity() {
                                             }
                                             item(key = "sub_show_fps") {
                                                 OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 4, count = 5)
+                                            }
+                                            val hudOn = optionMap["NX_SHOW_FPS"]?.isOn(picks["NX_SHOW_FPS"] ?: 0) ?: false
+                                            if (hudOn) {
+                                                item(key = "sub_hud_pos") {
+                                                    OptionSegmentedRow("NX_HUD_POS", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 1)
+                                                }
                                             }
                                         }
                                         SettingsRoute.CONTROLS -> {

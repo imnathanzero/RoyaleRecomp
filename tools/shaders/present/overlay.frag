@@ -22,9 +22,9 @@ uint fps_char_at(uint i) {
     return ov.fps_chars[i >> 2u][i & 3u];
 }
 
-float sd_round_box(vec2 pt, vec2 b, float r) {
-    vec2 q = abs(pt) - b + vec2(r);
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+float sd_box(vec2 pt, vec2 b) {
+    vec2 q = abs(pt) - b;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
 }
 
 float mul = 1.0;
@@ -35,34 +35,26 @@ void main() {
     vec4 s = ov.shape[index];
     if (s.z < 0.0) {
         vec2 px = up * ov.fps_meta.xy;
-        float radius = ov.fps_rect.w;
-        float d = sd_round_box(px - ov.fps_rect.xy, ov.fps_rect.zw, radius);
+        float d = sd_box(px - ov.fps_rect.xy, ov.fps_rect.zw);
+        if (d > 0.5) discard;
         float fill_cov = smoothstep(0.5, -0.5, d);
-        if (fill_cov <= 0.001) discard;
 
-        // #111415 dark slate translucent fill + ultra-subtle 1px hairline border
-        mix_to(vec3(0.067, 0.078, 0.082), 0.75 * fill_cov);
-        float border_cov = smoothstep(1.0, 0.0, abs(d));
-        mix_to(vec3(1.0), 0.09 * border_cov);
+        // Sharp-cornered dark translucent rectangle (#101318 @ 0.78) + crisp 1.5px subtle border
+        mix_to(vec3(0.063, 0.075, 0.094), 0.78 * fill_cov);
+        float border_cov = smoothstep(1.5, 0.5, abs(d));
+        mix_to(vec3(1.0), 0.26 * border_cov);
 
         float scale = ov.fps_meta.z;
-        // Status dot on the left of the text
-        float dot_r = max(2.5, scale * 1.1);
-        float dot_cx = ov.fps_text.x - scale * 4.0 - dot_r;
-        float dot_cy = ov.fps_rect.y;
-        float dot_d = length(px - vec2(dot_cx, dot_cy)) - dot_r;
-        float dot_cov = smoothstep(0.6, -0.6, dot_d);
-        if (dot_cov > 0.0) {
-            int st = int(ov.fps_meta.w + 0.5);
-            vec3 dot_col = st == 0 ? vec3(0.290, 0.871, 0.502)   // #4ADE80
-                         : st == 1 ? vec3(0.984, 0.749, 0.141)   // #FBBF24
-                                   : vec3(0.973, 0.443, 0.443);  // #F87171
-            mix_to(dot_col, dot_cov * 0.95);
-        }
+        uint count = min(uint(ov.fps_text.z + 0.5), 24u);
+        uint packed = uint(ov.fps_text.w + 0.5);
+        uint fps_end = packed & 31u;
+        uint ms_end = packed >> 5u;
+        int st = int(ov.fps_meta.w + 0.5);
+        vec3 fps_col = st == 0 ? vec3(0.400, 0.733, 0.416)   // #66BB6A
+                     : st == 1 ? vec3(1.000, 0.792, 0.157)   // #FFCA28
+                               : vec3(0.937, 0.325, 0.314);  // #EF5350
 
-        // Crisp integer-scaled 5x7 bitmap glyphs
-        uint count = min(uint(ov.fps_text.z + 0.5), 20u);
-        uint bright_n = uint(ov.fps_text.w + 0.5);
+        // Crisp integer-scaled 5x7 bitmap glyphs ("35 FPS  28.6ms  907M")
         float tx = (px.x - ov.fps_text.x) / scale;
         float ty = (px.y - ov.fps_text.y) / scale;
         if (tx >= 0.0 && ty >= 0.0 && ty < 7.0) {
@@ -73,9 +65,10 @@ void main() {
                     vec2 gq = vec2(tx - float(ci * 6u), ty);
                     float gcov = glyph(g, gq);
                     if (gcov > 0.0) {
-                        vec3 tcol = ci < bright_n ? vec3(0.945, 0.961, 0.976) : vec3(0.796, 0.835, 0.878);
-                        float ta = ci < bright_n ? 0.95 : 0.78;
-                        mix_to(tcol, gcov * ta);
+                        vec3 tcol = ci < fps_end ? fps_col
+                                  : ci < ms_end  ? vec3(0.925, 0.937, 0.945)  // #ECEFF1 white
+                                                 : vec3(0.690, 0.745, 0.773); // #B0BEC5 muted gray
+                        mix_to(tcol, gcov * 0.96);
                     }
                 }
             }

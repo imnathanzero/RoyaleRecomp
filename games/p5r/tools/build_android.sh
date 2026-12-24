@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
 done
 
 tp="$root/private/third_party"
-if [ -z "${JAVA_HOME:-}" ] && [ -x "$tp/jdk/bin/java" ]; then
+if { [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/java" ]; } && [ -x "$tp/jdk/bin/java" ]; then
     export JAVA_HOME="$tp/jdk"
     export PATH="$JAVA_HOME/bin:$PATH"
 fi

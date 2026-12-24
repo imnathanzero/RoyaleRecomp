@@ -7,7 +7,8 @@
 # JDK 17+, Gradle 9+, cmake, ninja, Vulkan headers 1.4.357, and libspirvharness.so
 # (built once via Docker: docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0 sh games/p5r/tools/build_harness_android.sh).
 #
-# Signing uses P5R_KEYSTORE / P5R_KEY_ALIAS / P5R_KEYSTORE_PASSWORD / P5R_KEY_PASSWORD if set (else Android debug key).
+# Signing uses P5R_KEYSTORE / P5R_KEY_ALIAS / P5R_KEYSTORE_PASSWORD / P5R_KEY_PASSWORD if set
+# (else private/signkeys/android-signing.env if present, else Android debug key).
 # Usage: build_android.sh [--install]
 set -euo pipefail
 
@@ -112,6 +113,19 @@ for hook in libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_allo
         "$llvm/llvm-strip" --strip-unneeded -o "$jnilibs/$hook" "$build/adrenotools/src/hook/$hook"
     fi
 done
+
+if [ -z "${P5R_KEYSTORE:-}" ] && [ -f "$root/private/signkeys/android-signing.env" ]; then
+    # shellcheck disable=SC1091
+    . "$root/private/signkeys/android-signing.env"
+    ks_dir="$root/private/signkeys"
+    if [ ! -f "$ks_dir/$ANDROID_KEYSTORE" ] && [ -f "$ks_dir/keystore.base64" ]; then
+        base64 -d "$ks_dir/keystore.base64" > "$ks_dir/$ANDROID_KEYSTORE"
+    fi
+    export P5R_KEYSTORE="$ks_dir/$ANDROID_KEYSTORE"
+    export P5R_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+    export P5R_KEYSTORE_PASSWORD="$ANDROID_STORE_PASSWORD"
+    export P5R_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+fi
 
 export ANDROID_HOME="$sdk"
 export ANDROID_SDK_ROOT="$sdk"

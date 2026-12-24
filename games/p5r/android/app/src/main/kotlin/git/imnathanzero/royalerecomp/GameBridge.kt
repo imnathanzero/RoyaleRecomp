@@ -19,4 +19,6 @@ object GameBridge {
     @JvmStatic external fun nativeSetMuted(muted: Boolean)
     @JvmStatic external fun nativeSetPaused(paused: Boolean)
     @JvmStatic external fun nativePrepareExit()
+    @JvmStatic external fun nativeGetHudStats(out: FloatArray): Int
+    @JvmStatic external fun nativeGetGpuName(): String
 }

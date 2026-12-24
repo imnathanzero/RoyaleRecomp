@@ -666,6 +666,7 @@ bool is_adreno_8xx() {
 }
 bool gpu_is_integrated() { return g_integrated; }
 bool gpu_require_subgroup32() { return g_require_sg32; }
+const char* gpu_name() { return g_device_props.deviceName; }
 
 uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
     for (uint32_t k = 0; k < g_memory.memoryTypeCount; k++)

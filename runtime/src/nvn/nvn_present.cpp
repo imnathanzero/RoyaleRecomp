@@ -24,6 +24,46 @@ using namespace nx::vk;
 
 namespace {
 
+constexpr size_t kHudHistoryLen = 60;
+std::atomic<float> g_hud_fps{0.0f};
+std::atomic<float> g_hud_avg_ms{0.0f};
+std::atomic<float> g_hud_min_ms{0.0f};
+std::atomic<float> g_hud_max_ms{0.0f};
+std::atomic<uint32_t> g_hud_idx{0};
+std::atomic<float> g_hud_hist[kHudHistoryLen]{};
+
+void hud_record_frame(uint64_t now_ns) {
+    static uint64_t prev_ns = 0;
+    static uint64_t win_t0 = 0;
+    static uint32_t win_frames = 0;
+    static float win_min = 999.0f, win_max = 0.0f;
+    if (prev_ns == 0) {
+        prev_ns = now_ns;
+        win_t0 = now_ns;
+        return;
+    }
+    float frame_ms = std::clamp(float(now_ns - prev_ns) / 1e6f, 0.1f, 250.0f);
+    prev_ns = now_ns;
+    uint32_t idx = g_hud_idx.load(std::memory_order_relaxed);
+    g_hud_hist[idx % kHudHistoryLen].store(frame_ms, std::memory_order_relaxed);
+    g_hud_idx.store(idx + 1, std::memory_order_release);
+
+    win_frames++;
+    win_min = std::min(win_min, frame_ms);
+    win_max = std::max(win_max, frame_ms);
+    uint64_t dt = now_ns - win_t0;
+    if (dt >= 350'000'000ull) {
+        g_hud_fps.store(float(win_frames) * 1e9f / float(dt), std::memory_order_relaxed);
+        g_hud_avg_ms.store(float(dt) / (1e6f * float(win_frames)), std::memory_order_relaxed);
+        g_hud_min_ms.store(win_min, std::memory_order_relaxed);
+        g_hud_max_ms.store(win_max, std::memory_order_relaxed);
+        win_frames = 0;
+        win_t0 = now_ns;
+        win_min = 999.0f;
+        win_max = 0.0f;
+    }
+}
+
 // glslc -O --target-env=vulkan1.0 of present.vert:
 //   #version 450
 //   // A triangle covering the target; uv 0..1 across it (y down, as Vulkan framebuffer coordinates).
@@ -390,10 +430,11 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     // The touch controls (platform_android_input.cpp), in upright uv; none elsewhere.
     plat::OverlayShape shapes[kOverlayMax];
     size_t count = plat::touch_overlay(shapes, kOverlayMax);
-    // Native pixel-space FPS + frametime capsule (toggled live via plat::fps_overlay()), top-left viewport safe area.
+    hud_record_frame(plat::monotonic_ns());
+    // Old native pixel-SDF pill disabled in favor of PerfHudOverlay in GameActivity.kt.
     uint32_t fps_chars[20] = {};
     float fps_rect[4] = {}, fps_meta[4] = {}, fps_text[4] = {};
-    if (plat::fps_overlay() && !plat::game_paused() && count < kOverlayMax) {
+    if (false && plat::fps_overlay() && !plat::game_paused() && count < kOverlayMax) {
         static uint64_t t0 = plat::monotonic_ns(), frames = 0;
         static uint32_t fps = 0;
         static float avg_ms = 0.0f;
@@ -557,6 +598,22 @@ GpuImage* present_pass_test_target() {
     }
     log("nvn/vk: present test: %ux%u, turned %u degrees", w, h, deg);
     return &img;
+}
+
+size_t hud_get_stats(float* out, size_t max_floats) {
+    if (!out || max_floats < 4) return 0;
+    out[0] = g_hud_fps.load(std::memory_order_relaxed);
+    out[1] = g_hud_avg_ms.load(std::memory_order_relaxed);
+    out[2] = g_hud_min_ms.load(std::memory_order_relaxed);
+    out[3] = g_hud_max_ms.load(std::memory_order_relaxed);
+    size_t hist_cap = std::min(kHudHistoryLen, max_floats - 4);
+    uint32_t end_idx = g_hud_idx.load(std::memory_order_acquire);
+    size_t n = std::min<size_t>(hist_cap, end_idx);
+    uint32_t start = end_idx - uint32_t(n);
+    for (size_t i = 0; i < n; i++) {
+        out[4 + i] = g_hud_hist[(start + uint32_t(i)) % kHudHistoryLen].load(std::memory_order_relaxed);
+    }
+    return n;
 }
 
 }  // namespace nx::nvn

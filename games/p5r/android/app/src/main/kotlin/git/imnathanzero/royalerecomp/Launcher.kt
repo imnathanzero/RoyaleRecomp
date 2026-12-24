@@ -380,7 +380,53 @@ class Launcher : ComponentActivity() {
         OptionDef(
             "NX_SHOW_FPS", "FPS counter",
             listOf("0", "1"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Show FPS, frametime graph, RAM, and battery overlay"
+        ),
+        OptionDef(
+            "NX_HUD_POS", "HUD position",
+            listOf("tl", "tc", "tr", "bl", "bc", "br"),
+            listOf("Top-Left", "Top-Center", "Top-Right", "Bottom-Left", "Bottom-Center", "Bottom-Right"),
+            0
+        ),
+        OptionDef(
+            "NX_HUD_COMPACT", "Compact HUD",
+            listOf("0", "1"), listOf("Off", "On"),
+            0, isSwitch = true, switchOnValue = "1",
+            subtitleEn = "Single-line FPS and frametime bar"
+        ),
+        OptionDef(
+            "NX_HUD_SCALE", "HUD size",
+            listOf("85", "100", "125"),
+            listOf("Small", "Normal", "Large"),
+            1
+        ),
+        OptionDef(
+            "NX_HUD_GRAPH", "HUD frametime graph",
+            listOf("1", "0"), listOf("On", "Off"),
             0, isSwitch = true, switchOnValue = "1"
+        ),
+        OptionDef(
+            "NX_HUD_SYS", "HUD RAM & battery",
+            listOf("1", "0"), listOf("On", "Off"),
+            0, isSwitch = true, switchOnValue = "1"
+        ),
+        OptionDef(
+            "NX_HUD_THERMAL", "HUD thermal headroom",
+            listOf("1", "0"), listOf("On", "Off"),
+            0, isSwitch = true, switchOnValue = "1"
+        ),
+        OptionDef(
+            "NX_HUD_REFRESH", "HUD refresh rate",
+            listOf("250", "500", "1000"),
+            listOf("Fast", "Normal", "Slow"),
+            0
+        ),
+        OptionDef(
+            "NX_HUD_OPACITY", "HUD opacity",
+            listOf("50", "75", "90"),
+            listOf("Low", "Normal", "High"),
+            1
         ),
         OptionDef(
             "NX_SKIP_INTRO", "Skip intro",
@@ -587,7 +633,9 @@ class Launcher : ComponentActivity() {
     private val displayOptionKeys = listOf(
         "RESOLUTION", "NX_HUD_1080", "GRAPHICS", "NX_FPS_CAP", "NX_SHADOWS",
         "NX_STRETCH", "NX_P5R_DIST_CULL", "NX_NO_CROWD",
-        "NX_DISABLE_BLOOM", "NX_SHOW_FPS"
+        "NX_DISABLE_BLOOM", "NX_SHOW_FPS",
+        "NX_HUD_POS", "NX_HUD_COMPACT", "NX_HUD_SCALE", "NX_HUD_GRAPH",
+        "NX_HUD_SYS", "NX_HUD_THERMAL", "NX_HUD_REFRESH", "NX_HUD_OPACITY"
     )
     private val controlsOptionKeys = listOf(
         "NX_TOUCH_HIDE", "NX_TOUCH_SIZE", "NX_TOUCH_OPACITY",
@@ -2581,6 +2629,34 @@ class Launcher : ComponentActivity() {
                                             }
                                             item(key = "sub_show_fps") {
                                                 OptionSegmentedRow("NX_SHOW_FPS", Icons.Rounded.Timer, enabled = storageGranted, index = 4, count = 5)
+                                            }
+                                            val hudOn = optionMap["NX_SHOW_FPS"]?.isOn(picks["NX_SHOW_FPS"] ?: 0) ?: false
+                                            if (hudOn) {
+                                                item { SectionHeader("Performance HUD") }
+                                                item(key = "sub_hud_pos") {
+                                                    OptionSegmentedRow("NX_HUD_POS", Icons.Rounded.OpenWith, enabled = storageGranted, index = 0, count = 8)
+                                                }
+                                                item(key = "sub_hud_compact") {
+                                                    OptionSegmentedRow("NX_HUD_COMPACT", Icons.Rounded.Tune, enabled = storageGranted, index = 1, count = 8)
+                                                }
+                                                item(key = "sub_hud_scale") {
+                                                    OptionSegmentedRow("NX_HUD_SCALE", Icons.Rounded.FormatSize, enabled = storageGranted, index = 2, count = 8)
+                                                }
+                                                item(key = "sub_hud_graph") {
+                                                    OptionSegmentedRow("NX_HUD_GRAPH", Icons.Rounded.Speed, enabled = storageGranted, index = 3, count = 8)
+                                                }
+                                                item(key = "sub_hud_sys") {
+                                                    OptionSegmentedRow("NX_HUD_SYS", Icons.Rounded.Memory, enabled = storageGranted, index = 4, count = 8)
+                                                }
+                                                item(key = "sub_hud_thermal") {
+                                                    OptionSegmentedRow("NX_HUD_THERMAL", Icons.Rounded.BrightnessMedium, enabled = storageGranted, index = 5, count = 8)
+                                                }
+                                                item(key = "sub_hud_refresh") {
+                                                    OptionSegmentedRow("NX_HUD_REFRESH", Icons.Rounded.Timer, enabled = storageGranted, index = 6, count = 8)
+                                                }
+                                                item(key = "sub_hud_opacity") {
+                                                    OptionSegmentedRow("NX_HUD_OPACITY", Icons.Rounded.Opacity, enabled = storageGranted, index = 7, count = 8)
+                                                }
                                             }
                                         }
                                         SettingsRoute.CONTROLS -> {

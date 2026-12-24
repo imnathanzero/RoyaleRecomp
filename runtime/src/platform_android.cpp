@@ -1077,6 +1077,43 @@ extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_
     __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetPaused(%p): %d",
                         &nx::plat::g_menu_paused, next ? 1 : 0);
 }
+namespace nx::nvn {
+const char* gpu_name();
+size_t hud_get_stats(float* out, size_t max_floats);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetGpuName(
+    JNIEnv* env, jclass) {
+    const char* name = nx::nvn::gpu_name();
+    return env->NewStringUTF((name && name[0]) ? name : "");
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetHudStats(
+    JNIEnv* env, jclass, jfloatArray out_arr) {
+    if (!out_arr) return 0;
+    jsize len = env->GetArrayLength(out_arr);
+    if (len < 5) return 0;
+    float buf[65]{};
+    size_t cap = std::min<size_t>(size_t(len), 65);
+    // Reserve buf[4] for RSS MB; store history in buf[5..].
+    float raw[64]{};
+    size_t raw_cap = (cap > 5) ? (cap - 1) : 4;
+    size_t n = nx::nvn::hud_get_stats(raw, raw_cap);
+    for (int i = 0; i < 4; i++) buf[i] = raw[i];
+    float rss_mb = 0.0f;
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+        unsigned long size_p = 0, rss_p = 0;
+        if (std::fscanf(f, "%lu %lu", &size_p, &rss_p) == 2) {
+            rss_mb = float(rss_p) * float(sysconf(_SC_PAGESIZE)) / (1024.0f * 1024.0f);
+        }
+        std::fclose(f);
+    }
+    buf[4] = rss_mb;
+    for (size_t i = 0; i < n && (5 + i) < cap; i++) buf[5 + i] = raw[4 + i];
+    env->SetFloatArrayRegion(out_arr, 0, jsize(5 + n), buf);
+    return jint(n);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit(JNIEnv*, jclass) {
     nx::plat::set_game_paused(false);
     nx::nvn::pipeline_cache_save();
@@ -1102,6 +1139,8 @@ static void register_game_bridge(JNIEnv* env) {
         {"nativeSetMuted", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetMuted)},
         {"nativeSetPaused", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused)},
         {"nativePrepareExit", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit)},
+        {"nativeGetHudStats", "([F)I", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetHudStats)},
+        {"nativeGetGpuName", "()Ljava/lang/String;", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetGpuName)},
     };
     jint rc = env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0]));
     env->DeleteLocalRef(cls);

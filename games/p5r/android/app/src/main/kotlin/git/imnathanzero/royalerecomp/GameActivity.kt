@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.system.Os
 import android.util.Log
@@ -40,6 +41,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -58,11 +60,13 @@ import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -119,6 +123,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.delay
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -180,6 +186,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private var batteryPct by mutableIntStateOf(100)
 
     private var fpsMeterOn by mutableStateOf(false)
+    private var hudPos by mutableStateOf("tl")
+    private var hudCompact by mutableStateOf(false)
+    private var hudScalePct by mutableIntStateOf(100)
+    private var hudShowGraph by mutableStateOf(true)
+    private var hudShowSys by mutableStateOf(true)
+    private var hudShowThermal by mutableStateOf(true)
+    private var hudRefreshMs by mutableIntStateOf(250)
+    private var hudOpacityPct by mutableIntStateOf(75)
     private var fsrOn by mutableStateOf(false)
     private var bloomOn by mutableStateOf(true)
     private var touchShowOn by mutableStateOf(true)
@@ -188,6 +202,8 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
     private var menuDialog: Dialog? = null
     private var menuComposeView: ComposeView? = null
+    private var hudDialog: Dialog? = null
+    private var hudComposeView: ComposeView? = null
     private var backCallback: OnBackInvokedCallback? = null
     private val dismissDialogRunnable = Runnable {
         if (!menuOpen && !showExitConfirm) {
@@ -262,6 +278,73 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
         menuDialog = dialog
 
+        val hudCv = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@GameActivity)
+            setViewTreeViewModelStoreOwner(this@GameActivity)
+            setViewTreeSavedStateRegistryOwner(this@GameActivity)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                P5rMd3eTheme(themeMode = AppThemeMode.DARK) {
+                    if (fpsMeterOn && !menuOpen && !editingControls) {
+                        val hudAlign = when (hudPos) {
+                            "tc" -> Alignment.TopCenter
+                            "tr" -> Alignment.TopEnd
+                            "bl" -> Alignment.BottomStart
+                            "bc" -> Alignment.BottomCenter
+                            "br" -> Alignment.BottomEnd
+                            else -> Alignment.TopStart
+                        }
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val isCorner = hudPos == "tl" || hudPos == "tr" || hudPos == "bl" || hudPos == "br"
+                            val cornerInset = if (isCorner) {
+                                ((maxWidth - maxHeight * (16f / 9f)) / 2f).coerceAtLeast(0.dp) + 12.dp
+                            } else {
+                                0.dp
+                            }
+                            PerfHudOverlay(
+                                modifier = Modifier
+                                    .align(hudAlign)
+                                    .statusBarsPadding()
+                                    .displayCutoutPadding()
+                                    .padding(horizontal = cornerInset, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        hudComposeView = hudCv
+
+        hudDialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
+            setCancelable(false)
+            setCanceledOnTouchOutside(false)
+            setContentView(
+                hudCv,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            window?.let { w ->
+                w.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.addFlags(
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    w.attributes = w.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+        }
+        syncHudWindow()
+
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback { handleBackToggle() }
             backCallback = cb
@@ -283,6 +366,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         applyImmersiveBars(window)
         refreshBattery()
         syncPauseState()
+        syncHudWindow()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -302,6 +386,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(dismissDialogRunnable)
+        hudDialog?.dismiss()
+        hudDialog = null
+        hudComposeView = null
         menuDialog?.dismiss()
         menuDialog = null
         menuComposeView = null
@@ -366,6 +453,19 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
     }
 
+    private fun syncHudWindow() {
+        val d = hudDialog ?: return
+        val want = fpsMeterOn && !menuOpen && !editingControls && !isFinishing && !isDestroyed
+        if (want) {
+            if (!d.isShowing) {
+                d.show()
+                applyImmersiveBars(d.window)
+            }
+        } else if (d.isShowing) {
+            d.dismiss()
+        }
+    }
+
     private fun showMenuSmoothly() {
         mainHandler.removeCallbacks(dismissDialogRunnable)
         refreshBattery()
@@ -380,12 +480,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         mainHandler.post {
             menuOpen = true
             syncPauseState()
+            syncHudWindow()
         }
     }
 
     private fun closeMenuSmoothly() {
         menuOpen = false
         syncPauseState()
+        syncHudWindow()
         mainHandler.removeCallbacks(dismissDialogRunnable)
         mainHandler.postDelayed(dismissDialogRunnable, 260)
     }
@@ -444,6 +546,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private fun loadInitialSidebarState() {
         val cfg = Launcher.readConfig(configFile())
         fpsMeterOn = cfg["NX_SHOW_FPS"] == "1"
+        hudPos = cfg["NX_HUD_POS"] ?: "tl"
+        hudCompact = cfg["NX_HUD_COMPACT"] == "1"
+        hudScalePct = (cfg["NX_HUD_SCALE"]?.toIntOrNull() ?: 100).coerceIn(75, 150)
+        hudShowGraph = cfg["NX_HUD_GRAPH"] != "0"
+        hudShowSys = cfg["NX_HUD_SYS"] != "0"
+        hudShowThermal = cfg["NX_HUD_THERMAL"] != "0"
+        hudRefreshMs = (cfg["NX_HUD_REFRESH"]?.toIntOrNull() ?: 250).coerceIn(100, 2000)
+        hudOpacityPct = (cfg["NX_HUD_OPACITY"]?.toIntOrNull() ?: 75).coerceIn(25, 100)
         fsrOn = cfg["NX_FSR"] == "1"
         bloomOn = cfg["NX_DISABLE_BLOOM"] != "1"
         touchShowOn = cfg["NX_TOUCH_SHOW"] != "0"
@@ -565,7 +675,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
         LaunchedEffect(menuOpen, fpsMeterOn) {
             runBridge("setFpsOverlay") {
-                GameBridge.nativeSetFpsOverlay(fpsMeterOn && !menuOpen)
+                GameBridge.nativeSetFpsOverlay(false)
             }
         }
 
@@ -807,8 +917,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                                     switchScale = 0.85f,
                                     onCheckedChange = { on ->
                                         fpsMeterOn = on
-                                        runBridge("setFpsOverlay") { GameBridge.nativeSetFpsOverlay(on && !menuOpen) }
+                                        runBridge("setFpsOverlay") { GameBridge.nativeSetFpsOverlay(false) }
                                         persistConfigKey("NX_SHOW_FPS", if (on) "1" else "0")
+                                        syncHudWindow()
                                     }
                                 )
                                 SegmentedSwitchRow(
@@ -1205,6 +1316,208 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                         }
                     }
                 )
+            }
+        }
+    }
+
+    @Composable
+    private fun PerfHudOverlay(modifier: Modifier = Modifier) {
+        val raw = remember { FloatArray(65) }
+        var fps by remember { mutableStateOf(0f) }
+        var avgMs by remember { mutableStateOf(0f) }
+        var minMs by remember { mutableStateOf(0f) }
+        var maxMs by remember { mutableStateOf(0f) }
+        var rssMb by remember { mutableStateOf(0f) }
+        var histCount by remember { mutableIntStateOf(0) }
+        var histTick by remember { mutableIntStateOf(0) }
+        var therm by remember { mutableStateOf(-1f) }
+        var gpuLabel by remember { mutableStateOf("VULKAN") }
+
+        LaunchedEffect(Unit) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            var loopCount = 0
+            while (true) {
+                if (gpuLabel == "VULKAN") {
+                    val rawGpu = try {
+                        GameBridge.nativeGetGpuName()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    if (rawGpu.isNotBlank()) {
+                        gpuLabel = rawGpu.replace(" (TM)", "").trim()
+                    }
+                }
+                val n = try {
+                    GameBridge.nativeGetHudStats(raw)
+                } catch (_: Throwable) {
+                    0
+                }
+                fps = raw[0]
+                avgMs = raw[1]
+                minMs = raw[2]
+                maxMs = raw[3]
+                rssMb = raw[4]
+                histCount = n.coerceIn(0, 60)
+                histTick++
+                if (loopCount % 8 == 0) {
+                    refreshBattery()
+                    if (hudShowThermal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pm != null) {
+                        therm = try {
+                            pm.getThermalHeadroom(0)
+                        } catch (_: Throwable) {
+                            -1f
+                        }
+                    } else if (!hudShowThermal) {
+                        therm = -1f
+                    }
+                }
+                loopCount++
+                delay(hudRefreshMs.toLong())
+            }
+        }
+
+        val fpsColor = when {
+            fps >= 27f -> Color(0xFF66BB6A)
+            fps >= 20f -> Color(0xFFFFCA28)
+            else -> Color(0xFFEF5350)
+        }
+        val s = hudScalePct / 100f
+        val bgAlpha = (hudOpacityPct / 100f).coerceIn(0.25f, 0.98f)
+        val monoStyle = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = FontFamily.Monospace,
+            fontFeatureSettings = "tnum",
+            fontSize = (11f * s).sp,
+            lineHeight = (14f * s).sp
+        )
+
+        if (hudCompact) {
+            Surface(
+                shape = RoundedCornerShape((6f * s).dp),
+                color = Color(0xFF101318).copy(alpha = bgAlpha),
+                border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                modifier = modifier
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy((8f * s).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = (9f * s).dp, vertical = (5f * s).dp)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.0f FPS", fps),
+                        style = monoStyle.copy(fontWeight = FontWeight.Bold),
+                        color = fpsColor
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1fms", avgMs),
+                        style = monoStyle,
+                        color = Color(0xFFECEFF1)
+                    )
+                    if (hudShowSys) {
+                        Text(
+                            text = String.format(Locale.US, "%.0fM", rssMb),
+                            style = monoStyle,
+                            color = Color(0xFFCE93D8)
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        Surface(
+            shape = RoundedCornerShape((6f * s).dp),
+            color = Color(0xFF101318).copy(alpha = bgAlpha),
+            border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+            modifier = modifier.width((196f * s).dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy((3f * s).dp),
+                modifier = Modifier.padding(horizontal = (9f * s).dp, vertical = (7f * s).dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = gpuLabel,
+                        style = monoStyle.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF4FC3F7),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = (6f * s).dp)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.0f FPS %.1fms", fps, avgMs),
+                        style = monoStyle.copy(fontWeight = FontWeight.Bold),
+                        color = fpsColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "FRAME",
+                        style = monoStyle,
+                        color = Color(0xFFB0BEC5)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f..%.1f ms", minMs, maxMs),
+                        style = monoStyle,
+                        color = Color(0xFFECEFF1)
+                    )
+                }
+                if (hudShowGraph && histCount > 1 && histTick >= 0) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((26f * s).dp)
+                            .background(Color(0x66000000), RoundedCornerShape(3.dp))
+                    ) {
+                        val path = Path()
+                        val maxScale = 50f
+                        val denom = (histCount - 1).coerceAtLeast(1)
+                        for (i in 0 until histCount) {
+                            val ms = raw[5 + i].coerceIn(0f, maxScale)
+                            val x = size.width * i / denom
+                            val y = size.height * (1f - ms / maxScale)
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(
+                            path = path,
+                            color = fpsColor,
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
+                }
+                if (hudShowSys) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "RAM %.0fM", rssMb),
+                            style = monoStyle,
+                            color = Color(0xFFCE93D8)
+                        )
+                        val rightLabel = buildString {
+                            if (batteryPct in 0..100) append("BAT $batteryPct%")
+                            if (hudShowThermal && therm >= 0f) {
+                                if (isNotEmpty()) append(" ")
+                                append(String.format(Locale.US, "TH %.2f", therm))
+                            }
+                        }
+                        if (rightLabel.isNotEmpty()) {
+                            Text(
+                                text = rightLabel,
+                                style = monoStyle,
+                                color = Color(0xFFFFCC80)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

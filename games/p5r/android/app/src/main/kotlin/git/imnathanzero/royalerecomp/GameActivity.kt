@@ -137,8 +137,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -191,6 +194,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
     private var fpsMeterOn by mutableStateOf(false)
     private var hudPos by mutableStateOf("tl")
+    private var targetFps by mutableIntStateOf(30)
     private var fsrOn by mutableStateOf(false)
     private var bloomOn by mutableStateOf(true)
     private var touchShowOn by mutableStateOf(true)
@@ -284,14 +288,48 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                 P5rMd3eTheme(themeMode = AppThemeMode.DARK) {
                     if (!menuOpen && !editingControls) {
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val pillarInset = ((maxWidth - maxHeight * (16f / 9f)) / 2f).coerceAtLeast(0.dp) + 14.dp
+                            val density = LocalDensity.current
+                            val layoutDir = LocalLayoutDirection.current
+                            val margin = 14.dp
+                            val vpLeft = ((maxWidth - maxHeight * (16f / 9f)) / 2f).coerceAtLeast(0.dp)
+                            val vpRight = vpLeft
+                            val vpTop = ((maxHeight - maxWidth * (9f / 16f)) / 2f).coerceAtLeast(0.dp)
+                            val vpBottom = vpTop
+                            val cutout = ComposeWindowInsets.displayCutout
+                            val cutoutLeft = with(density) { cutout.getLeft(this, layoutDir).toDp() }
+                            val cutoutRight = with(density) { cutout.getRight(this, layoutDir).toDp() }
+                            val cutoutTop = with(density) { cutout.getTop(this).toDp() }
+                            val cutoutBottom = with(density) { cutout.getBottom(this).toDp() }
+                            val padStart = vpLeft + (cutoutLeft - vpLeft).coerceAtLeast(0.dp) + margin
+                            val padEnd = vpRight + (cutoutRight - vpRight).coerceAtLeast(0.dp) + margin
+                            val padTop = vpTop + (cutoutTop - vpTop).coerceAtLeast(0.dp) + margin
+                            val padBottom = vpBottom + (cutoutBottom - vpBottom).coerceAtLeast(0.dp) + margin
+
+                            val fpsAlign = when (hudPos) {
+                                "tc" -> Alignment.TopCenter
+                                "tr" -> Alignment.TopEnd
+                                "bl" -> Alignment.BottomStart
+                                "bc" -> Alignment.BottomCenter
+                                "br" -> Alignment.BottomEnd
+                                else -> Alignment.TopStart
+                            }
                             val osdAlign = if (fpsMeterOn && hudPos == "bl") Alignment.BottomEnd else Alignment.BottomStart
-                            ShaderCacheOsd(
+
+                            Box(
                                 modifier = Modifier
-                                    .align(osdAlign)
-                                    .displayCutoutPadding()
-                                    .padding(horizontal = pillarInset, vertical = 14.dp)
-                            )
+                                    .fillMaxSize()
+                                    .padding(start = padStart, top = padTop, end = padEnd, bottom = padBottom)
+                            ) {
+                                if (fpsMeterOn) {
+                                    FpsMeterOsd(
+                                        targetFps = targetFps,
+                                        modifier = Modifier.align(fpsAlign)
+                                    )
+                                }
+                                ShaderCacheOsd(
+                                    modifier = Modifier.align(osdAlign)
+                                )
+                            }
                         }
                     }
                 }
@@ -546,6 +584,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         val cfg = Launcher.readConfig(configFile())
         fpsMeterOn = cfg["NX_SHOW_FPS"] == "1"
         hudPos = cfg["NX_HUD_POS"] ?: "tl"
+        targetFps = if (cfg["NX_FPS_CAP"] == "60") 60 else 30
         fsrOn = cfg["NX_FSR"] == "1"
         bloomOn = cfg["NX_DISABLE_BLOOM"] != "1"
         touchShowOn = cfg["NX_TOUCH_SHOW"] != "0"
@@ -1312,6 +1351,97 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     }
 
     @Composable
+    private fun osdTextStyle() = MaterialTheme.typography.labelSmall.copy(
+        fontFamily = FontFamily.Monospace,
+        fontFeatureSettings = "tnum",
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 14.sp
+    )
+
+    @Composable
+    private fun GameOsdPill(
+        borderColor: Color,
+        leading: @Composable () -> Unit,
+        content: @Composable () -> Unit,
+        modifier: Modifier = Modifier
+    ) {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF101318).copy(alpha = 0.86f),
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                leading()
+                content()
+            }
+        }
+    }
+
+    @Composable
+    private fun FpsMeterOsd(targetFps: Int, modifier: Modifier = Modifier) {
+        val raw = remember { LongArray(2) }
+        var fps by remember { mutableIntStateOf(0) }
+        var msTenths by remember { mutableIntStateOf(0) }
+        var hasSample by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            while (true) {
+                val ok = try {
+                    GameBridge.nativeGetFpsStats(raw)
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok && raw[0] >= 0L && raw[1] > 0L) {
+                    fps = raw[0].toInt().coerceIn(0, 999)
+                    msTenths = raw[1].toInt().coerceIn(0, 9999)
+                    hasSample = true
+                }
+                delay(350L)
+            }
+        }
+
+        val cap = targetFps.coerceAtLeast(1)
+        val dotColor = when {
+            !hasSample -> Color(0xFF66BB6A)
+            fps * 100 >= cap * 90 -> Color(0xFF66BB6A)
+            fps * 100 >= cap * 55 -> Color(0xFFFBBF24)
+            else -> Color(0xFFF87171)
+        }
+        val label = buildAnnotatedString {
+            append(String.format(Locale.US, "%d FPS", fps))
+            withStyle(SpanStyle(color = Color(0xFFECEFF1).copy(alpha = 0.55f))) {
+                append(" · ")
+            }
+            append(String.format(Locale.US, "%.1f ms", msTenths / 10f))
+        }
+
+        GameOsdPill(
+            borderColor = dotColor.copy(alpha = 0x44 / 255f),
+            leading = {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(dotColor, RoundedCornerShape(50))
+                )
+            },
+            content = {
+                Text(
+                    text = label,
+                    style = osdTextStyle(),
+                    color = Color(0xFFECEFF1)
+                )
+            },
+            modifier = modifier
+        )
+    }
+
+    @Composable
     private fun ShaderCacheOsd(modifier: Modifier = Modifier) {
         val raw = remember { LongArray(3) }
         var compiling by remember { mutableStateOf(0L) }
@@ -1352,19 +1482,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
             modifier = modifier
         ) {
             val active = compiling > 0L
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF101318).copy(alpha = 0.86f),
-                border = BorderStroke(
-                    1.dp,
-                    if (active) Color(0x66FFCA28) else Color(0x4466BB6A)
-                )
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
+            GameOsdPill(
+                borderColor = if (active) Color(0x66FFCA28) else Color(0x4466BB6A),
+                leading = {
                     if (active) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
@@ -1379,23 +1499,19 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                                 .background(Color(0xFF66BB6A), RoundedCornerShape(50))
                         )
                     }
+                },
+                content = {
                     Text(
                         text = if (active) {
                             if (compiled > 0L) "Compiling shaders… ($compiled)" else "Compiling shaders…"
                         } else {
                             "Compiled $compiled shader${if (compiled == 1L) "" else "s"}"
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontFeatureSettings = "tnum",
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp
-                        ),
+                        style = osdTextStyle(),
                         color = Color(0xFFECEFF1)
                     )
                 }
-            }
+            )
         }
     }
 }

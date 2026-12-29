@@ -15,8 +15,8 @@ android {
         applicationId = "git.imnathanzero.royalerecomp"
         minSdk = 29
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.6.0"
+        versionCode = 24
+        versionName = "0.6.1"
 
         ndk {
             abiFilters += "arm64-v8a"

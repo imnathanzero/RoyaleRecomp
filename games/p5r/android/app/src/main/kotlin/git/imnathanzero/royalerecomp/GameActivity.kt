@@ -160,6 +160,8 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     companion object {
         const val EXTRA_GAME_URI = "game_uri"
         const val EXTRA_GAME_NAME = "game_name"
+        const val EXTRA_UPDATE_URI = "update_uri"
+        const val EXTRA_UPDATE_NAME = "update_name"
         const val EXTRA_KEYS_PATH = "keys_path"
         const val EXTRA_TITLE_KEYS_PATH = "title_keys_path"
         private const val REQ_CONTROLS_EDITOR = 401
@@ -430,6 +432,18 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
         intent.getStringExtra(EXTRA_GAME_NAME)?.takeIf { it.isNotBlank() }?.let {
             Os.setenv("NX_GAME_NAME", it, true)
+        }
+        val updUriStr = intent.getStringExtra(EXTRA_UPDATE_URI).orEmpty()
+        if (updUriStr.isNotBlank()) {
+            try {
+                contentResolver.openFileDescriptor(Uri.parse(updUriStr), "r")?.let { pfd ->
+                    Os.setenv("NX_UPDATE_FD", pfd.detachFd().toString(), true)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        intent.getStringExtra(EXTRA_UPDATE_NAME)?.takeIf { it.isNotBlank() }?.let {
+            Os.setenv("NX_UPDATE_NAME", it, true)
         }
         intent.getStringExtra(EXTRA_KEYS_PATH)?.takeIf { it.isNotBlank() }?.let {
             Os.setenv("NX_KEYS", it, true)

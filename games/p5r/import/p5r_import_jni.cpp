@@ -40,6 +40,7 @@ bool is_supported_title(uint64_t t) {
 bool is_supported_build(const char* id) {
     const char* known[] = {
         "708BCACA873EA32B", // US 1.0.0
+        "D4B150B29A931CD3", // US 1.0.2 (v131072)
         "B78A03E489E5BD92", // EU 1.0.0
         "6E1F4CAE92A28C91", // JP 1.0.0
         "2F2253ACD6BE5D87", // Asia 1.0.0

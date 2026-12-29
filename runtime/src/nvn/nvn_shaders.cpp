@@ -14,11 +14,15 @@
 
 #ifndef NX_SHADERS_STANDALONE
 #include <atomic>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 
 #include <nx/runtime.h>
 
+#ifdef NX_LOCAL_SHADERS
+#include "nvn_local_shader.h"
+#endif
 #include "platform.h"
 #include "vk_bridge.h"
 #endif
@@ -225,7 +229,21 @@ struct Cache {
     std::unordered_map<std::string, std::unique_ptr<ShaderInfo>> by_hash;  // null: no usable .spv (logged once)
     std::unordered_map<std::string, std::string> resources;                // results.tsv, hash -> resources
     bool resources_loaded = false;
+#ifdef NX_LOCAL_SHADERS
+    std::unordered_map<std::string, uint64_t> retry_after;
+    std::unordered_map<std::string, uint32_t> failures;
+#endif
 };
+
+#ifdef NX_LOCAL_SHADERS
+bool local_shaders_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("NX_LOCAL_SHADERS");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
+#endif
 
 Cache& cache() {
     static Cache c;
@@ -262,7 +280,8 @@ uint64_t shader_epoch() { return g_shader_epoch.load(std::memory_order_acquire);
 
 const ShaderInfo* shader_by_hash(const std::string& hash) {
     Cache& k = cache();
-    std::lock_guard lk(k.lock);
+    std::unique_lock lk(k.lock, std::try_to_lock);
+    if (!lk.owns_lock()) return nullptr;
     auto it = k.by_hash.find(hash);
     return it == k.by_hash.end() ? nullptr : it->second.get();
 }
@@ -347,6 +366,13 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
             if (it->second) populate_control(*it->second, code, c);
             return it->second.get();
         }
+#ifdef NX_LOCAL_SHADERS
+        if (local_shaders_enabled()) {
+            if (auto retry = k.retry_after.find(hash);
+                retry != k.retry_after.end() && plat::monotonic_ns() < retry->second)
+                return nullptr;
+        }
+#endif
         auto res = k.resources.find(hash);
         if (res != k.resources.end()) {
             has_res = true;
@@ -355,8 +381,43 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     }
     std::string dir = plat::data_root() + "/spirv/";
     std::string bytes;
-    if (!read_whole(dir + hash + ".spv", bytes) || bytes.size() % 4 || bytes.empty()) {
+    bool have_spv = read_whole(dir + hash + ".spv", bytes) && (bytes.size() % 4 == 0) && !bytes.empty();
+#ifdef NX_LOCAL_SHADERS
+    auto retry_later = [&] {
         std::lock_guard lk(k.lock);
+        uint32_t n = ++k.failures[hash];
+        uint64_t s = n >= 7 ? 60 : (1ull << (n - 1));
+        k.retry_after[hash] = plat::monotonic_ns() + s * 1'000'000'000ull;
+    };
+    if (!have_spv && local_shaders_enabled()) {
+        std::string generated_hash, error;
+        if (!local::compile(dir, code, c.code_size, ctrl, 0x880, generated_hash, error)) {
+            log("nvn: local shader %s failed: %s", hash.c_str(), error.c_str());
+            retry_later();
+            return nullptr;
+        }
+        log("nvn: generated local shader %s", hash.c_str());
+        have_spv = read_whole(dir + hash + ".spv", bytes) && (bytes.size() % 4 == 0) && !bytes.empty();
+    }
+    if (!has_res) {
+        std::string metadata;
+        if (read_whole(dir + hash + ".resources", metadata)) {
+            has_res = true;
+            res_str = metadata;
+            std::lock_guard lk(k.lock);
+            k.resources[hash] = std::move(metadata);
+        }
+    }
+#endif
+    if (!have_spv) {
+        std::lock_guard lk(k.lock);
+#ifdef NX_LOCAL_SHADERS
+        if (local_shaders_enabled()) {
+            uint32_t n = ++k.failures[hash];
+            uint64_t s = n >= 7 ? 60 : (1ull << (n - 1));
+            k.retry_after[hash] = plat::monotonic_ns() + s * 1'000'000'000ull;
+        } else
+#endif
         if (k.by_hash.emplace(hash, nullptr).second) {
             log("nvn: shader %s (code %#x bytes, control %llx): no %s%s.spv", hash.c_str(), c.code_size,
                 (unsigned long long)control, dir.c_str(), hash.c_str());

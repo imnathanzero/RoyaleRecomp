@@ -84,9 +84,46 @@ void fputs_logged(CPU& c) {
 // data folder holding a number overrides the floor everywhere while it exists (read every ~2 s; to test).
 // NX_P5R_AUTO_FPS=0: the target is the cap. NX_P5R_FPS=<5..60>: a fixed target with its own interval, to study.
 // NX_P5R_TRACE_INTERVAL=1: the setter's calls are logged.
+struct Offsets {
+    const char* version;
+    uint64_t engine;
+    uint64_t frame_timer;
+    uint64_t logo_done;
+    uint64_t frustum_planes;
+    uint64_t interval_setter;
+    uint64_t set_target_fps;
+    uint64_t postprocess;
+    uint64_t game_sequence;
+    uint64_t crowd_draw;
+    uint64_t cull_job;
+    uint64_t matrix_fn;
+    uint64_t bounds_fn;
+    uint64_t textbox_fade;
+    uint64_t wait_ctrl;
+    uint32_t textbox_bl_sig;
+};
+
+constexpr Offsets kOffsets100 = {
+    "1.0.0",
+    0x2209f50, 0x220a9c0, 0x22c89a0, 0x22cd268,
+    0x1048ee0, 0xf73740,  0xfcaa70,  0xcb3b50,
+    0xaa09e0,  0xab0f50,  0xfa9460,  0xa92c80,
+    0xebdc80,  0xebde10,  0x9402d4d8u,
+};
+
+constexpr Offsets kOffsets102 = {
+    "1.0.2",
+    0x2209f50, 0x220a9c8, 0x22c89c0, 0x22cd288,
+    0x10490e0, 0xf73940,  0xfcac70,  0xcb3c40,
+    0xaa0ad0,  0xab1040,  0xfa9660,  0xa92d70,
+    0xebde70,  0xebe000,  0x9402d4dcu,
+};
+
+const Offsets* g_off = &kOffsets100;
+
 uint64_t g_interval_setter = 0;  // the original setter (call(c, it))
-uint64_t g_postprocess = 0;      // the original post-process entry (main+0xfcaa70)
-uint64_t g_game_sequence = 0;    // the original GAME_SEQUENCE update (main+0xcb3b50)
+uint64_t g_postprocess = 0;      // the original post-process entry
+uint64_t g_game_sequence = 0;    // the original GAME_SEQUENCE update
 uint64_t g_main_base = 0;
 constexpr double kTicks = 19.2e6;  // the system tick the engine times its frames with
 
@@ -96,14 +133,14 @@ bool env_flag(const char* name) {
 }
 
 int target_fps() {
-    uint64_t p = ld<uint64_t>(g_main_base + 0x2209f50);
+    uint64_t p = ld<uint64_t>(g_main_base + g_off->engine);
     return p ? int(ld<uint32_t>(p + 0x84)) : 0;
 }
 
 void set_target_fps(CPU& c, int fps) {
     CPU saved = c;
     c.x[0] = uint32_t(fps);
-    call(c, g_main_base + 0xf73740);
+    call(c, g_main_base + g_off->set_target_fps);
     c = saved;
 }
 
@@ -235,7 +272,7 @@ float max_frame_s() {
 }
 
 uint64_t game_clock() {
-    if (uint64_t t = ld<uint64_t>(ld<uint64_t>(g_main_base + 0x220a9c0))) {
+    if (uint64_t t = ld<uint64_t>(ld<uint64_t>(g_main_base + g_off->frame_timer))) {
         uint32_t bits;
         const float want = max_frame_s();
         std::memcpy(&bits, &want, 4);
@@ -250,7 +287,7 @@ uint64_t game_clock() {
     if (slow_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms));
 
     // A frame is a new start in +0x48: its real length is the step between starts, the game's is +0x50.
-    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    const uint64_t g = ld<uint64_t>(g_main_base + g_off->engine);
     if (!g) return 0;
     static uint64_t real = 0, game = 0, frames = 0, cut = 0, longest = 0;
     static double steps = 0;
@@ -333,7 +370,7 @@ void scan_tasks() {
         trace = now;
     }
     if (calls++ % 4) return;
-    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    const uint64_t g = ld<uint64_t>(g_main_base + g_off->engine);
     if (!g) return;
     static std::vector<std::string> last;
     std::vector<std::string> cur;
@@ -506,7 +543,7 @@ struct Planes {
 
 Planes read_planes(bool all = false) {
     Planes pl;
-    pl.ptr = ld<uint64_t>(g_main_base + 0x22cd268);
+    pl.ptr = ld<uint64_t>(g_main_base + g_off->frustum_planes);
     if (!pl.ptr) return pl;
     const int max_k = all ? 6 : 1;
     for (int k = 0; k < max_k; k++)
@@ -544,7 +581,7 @@ void crowd_draw_hook(CPU& c) { c.x[0] = 0; }
 void postprocess_hook(CPU& c) {
     static bool s_saved = false;
     static uint8_t s_orig_bloom = 1, s_orig_glare = 1;
-    if (const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50)) {
+    if (const uint64_t g = ld<uint64_t>(g_main_base + g_off->engine)) {
         if (plat::bloom_disabled()) {
             if (!s_saved) {
                 s_orig_bloom = ld<uint8_t>(g + 0x2500);
@@ -563,7 +600,7 @@ void postprocess_hook(CPU& c) {
 }
 
 bool task_running(const char* want) {
-    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    const uint64_t g = ld<uint64_t>(g_main_base + g_off->engine);
     if (!g) return false;
     int n = 0;
     for (uint64_t t = ld<uint64_t>(g + 0x2c40); t && n < 400; t = ld<uint64_t>(t + 0x80), n++) {
@@ -582,12 +619,12 @@ void game_sequence_hook(CPU& c) {
     static bool skipped = false;
     if (!skipped && c.x[0]) {
         const uint64_t work = ld<uint64_t>(c.x[0] + 0x48);
-        if (work && ld<uint32_t>(work) == 7 && ld<uint8_t>(g_main_base + 0x22c89a0) == 0) {
+        if (work && ld<uint32_t>(work) == 7 && ld<uint8_t>(g_main_base + g_off->logo_done) == 0) {
             if (task_running("resrc_cache_load_resident") || task_running("init_read")) {
                 c.x[0] = 0;
                 return;
             }
-            st<uint8_t>(g_main_base + 0x22c89a0, 1);
+            st<uint8_t>(g_main_base + g_off->logo_done, 1);
             skipped = true;
             log("p5r: skipped startup logos and opening movie (NX_SKIP_INTRO=1)");
         }
@@ -653,11 +690,11 @@ void cull_job_hook(CPU& c) {
                 } else {
                     CPU scratch = c;
                     scratch.x[31] = sp;
-                    uint64_t matrix = (node == last_node) ? last_matrix : guest_fn(scratch, 0xfa9460, node);
+                    uint64_t matrix = (node == last_node) ? last_matrix : guest_fn(scratch, g_off->matrix_fn, node);
                     if (!matrix) continue;
                     last_node = node;
                     last_matrix = matrix;
-                    guest_fn(scratch, 0xa92c80, box, local_bounds, matrix);
+                    guest_fn(scratch, g_off->bounds_fn, box, local_bounds, matrix);
 
                     b0 = ld<float>(box);
                     b1 = ld<float>(box + 4);
@@ -771,8 +808,8 @@ void cull_job_hook(CPU& c) {
         const uint64_t box = (sp - 0x200) & ~uint64_t(15);
         CPU scratch = c;
         scratch.x[31] = sp;
-        const uint64_t matrix = guest_fn(scratch, 0xfa9460, ld<uint64_t>(mesh + 8));
-        guest_fn(scratch, 0xa92c80, box, mesh + 0x90, matrix);
+        const uint64_t matrix = guest_fn(scratch, g_off->matrix_fn, ld<uint64_t>(mesh + 8));
+        guest_fn(scratch, g_off->bounds_fn, box, mesh + 0x90, matrix);
         float b[19];
         for (int k = 0; k < 19; k++) {
             const uint32_t w = ld<uint32_t>(box + 4 * k);
@@ -823,7 +860,7 @@ void textbox_glyph_fade_hook(CPU& c) {
     const uint32_t prev_threshold = uint32_t(c.x[2]) & 0xffu;
     const uint32_t raw_step = uint32_t(c.x[3]) & 0xffu;
 
-    const uint64_t g = ld<uint64_t>(g_main_base + 0x2209f50);
+    const uint64_t g = ld<uint64_t>(g_main_base + g_off->engine);
     const double dt = g ? double(ld<uint64_t>(g + 0x50)) / kTicks : (1.0 / 30.0);
 
     uint32_t step = raw_step;
@@ -861,7 +898,7 @@ void textbox_glyph_fade_hook(CPU& c) {
     if (can_advance && prev_line != 0 && ld<uint64_t>(line + 0x28) == glyph && ld<uint32_t>(line + 0x64) == 0u) {
         CPU saved = c;
         c.x[0] = prev_line;
-        call(c, g_main_base + 0xebde10);
+        call(c, g_main_base + g_off->wait_ctrl);
         const uint32_t waiting = uint32_t(c.x[0]);
         c = saved;
         if (waiting != 0u) can_advance = false;
@@ -884,20 +921,20 @@ void textbox_glyph_fade_hook(CPU& c) {
 
 void install_textbox_fade_fix(uint64_t main_base) {
     if (env_int("NX_P5R_FIX_TEXTBOX_FADE", 1) == 0) return;
-    constexpr uint64_t kGlyphFadeOff = 0xebdc80;
+    const uint64_t kGlyphFadeOff = g_off->textbox_fade;
 #if NX_NCE
     const uint64_t fn = main_base + kGlyphFadeOff;
     if (ld<uint32_t>(fn) != 0xfc1d0fe8u ||          // str d8, [sp, #-0x30]!
         ld<uint32_t>(fn + 0xb4) != 0x6b22013fu ||   // cmp w9, w2, uxtb (prev_threshold check)
-        ld<uint32_t>(fn + 0xe0) != 0x9402d4d8u) {   // bl 0xf730c0 (frame_delta_seconds)
-        log("p5r: textbox glyph fade site main+0x%llx did not match v1.0.0 signature: skipped",
-            (unsigned long long)kGlyphFadeOff);
+        ld<uint32_t>(fn + 0xe0) != g_off->textbox_bl_sig) {  // bl frame_delta_seconds
+        log("p5r: textbox glyph fade site main+0x%llx did not match v%s signature: skipped",
+            (unsigned long long)kGlyphFadeOff, g_off->version);
         return;
     }
 #endif
     if (hook_function(main_base + kGlyphFadeOff, textbox_glyph_fade_hook))
-        log("p5r: hooked 60 fps textbox glyph fade at main+0x%llx (real-time fade + cascade threshold preserved)",
-            (unsigned long long)kGlyphFadeOff);
+        log("p5r: hooked 60 fps textbox glyph fade at main+0x%llx (v%s, real-time fade + cascade threshold preserved)",
+            (unsigned long long)kGlyphFadeOff, g_off->version);
     else
         log("p5r: textbox glyph fade at main+0x%llx could not be hooked", (unsigned long long)kGlyphFadeOff);
 }
@@ -943,29 +980,41 @@ void game::after_init() {
     setenv("NX_HUD_KEEP_ALPHA", "1", 0);
 #endif
     const LoadedModule* m = module_at(find_symbol("nnMain"));
-    if (m && (g_interval_setter = hook_function(m->base + 0x1048ee0, interval_setter_hook))) {
+    if (m) {
+#if NX_NCE
+        if (ld<uint32_t>(m->base + kOffsets102.textbox_fade) == 0xfc1d0fe8u &&
+            ld<uint32_t>(m->base + kOffsets102.textbox_fade + 0xe0) == kOffsets102.textbox_bl_sig) {
+            g_off = &kOffsets102;
+        } else {
+            g_off = &kOffsets100;
+        }
+#endif
+        log("p5r: detected main binary profile v%s", g_off->version);
+    }
+    if (m && (g_interval_setter = hook_function(m->base + g_off->interval_setter, interval_setter_hook))) {
         g_main_base = m->base;
         install_textbox_fade_fix(m->base);
         if (env_flag("NX_NO_CROWD")) {
-            if (hook_function(m->base + 0xaa09e0, crowd_draw_hook))
-                log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0xaa09e0)");
+            if (hook_function(m->base + g_off->crowd_draw, crowd_draw_hook))
+                log("p5r: crowd NPCs disabled (NX_NO_CROWD=1 via main+0x%llx)", (unsigned long long)g_off->crowd_draw);
             else
                 log("p5r: crowd draw callback could not be hooked: NX_NO_CROWD off");
         }
-        if ((g_postprocess = hook_function(m->base + 0xfcaa70, postprocess_hook))) {
-            log("p5r: post-process hook installed (bloom disabled=%d via main+0xfcaa70)", plat::bloom_disabled() ? 1 : 0);
+        if ((g_postprocess = hook_function(m->base + g_off->postprocess, postprocess_hook))) {
+            log("p5r: post-process hook installed (bloom disabled=%d via main+0x%llx)", plat::bloom_disabled() ? 1 : 0,
+                (unsigned long long)g_off->postprocess);
         } else {
             log("p5r: post-process entry could not be hooked: NX_DISABLE_BLOOM off");
         }
         if (env_flag("NX_SKIP_INTRO")) {
-            if ((g_game_sequence = hook_function(m->base + 0xcb3b50, game_sequence_hook)))
-                log("p5r: skip intro enabled (NX_SKIP_INTRO=1 via main+0xcb3b50)");
+            if ((g_game_sequence = hook_function(m->base + g_off->game_sequence, game_sequence_hook)))
+                log("p5r: skip intro enabled (NX_SKIP_INTRO=1 via main+0x%llx)", (unsigned long long)g_off->game_sequence);
             else
                 log("p5r: GAME_SEQUENCE could not be hooked: NX_SKIP_INTRO off");
         }
         const char* dc = std::getenv("NX_P5R_DIST_CULL");
         if ((std::getenv("NX_P5R_CULL_CHECK") || (dc && dc[0] == '1')) &&
-            !(g_cull_job = hook_function(m->base + 0xab0f50, cull_job_hook)))
+            !(g_cull_job = hook_function(m->base + g_off->cull_job, cull_job_hook)))
             log("p5r: the culling job could not be hooked");
     } else {
         log("p5r: nnMain or the frame interval setter not found: the game's own 30 fps");

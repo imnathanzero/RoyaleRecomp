@@ -224,7 +224,8 @@ endif()
 if(ANDROID)
     # NativeActivity app: lib<game>.so, entry android_main (android_native_app_glue).
     set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
-    add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp
+    add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/nvn/nvn_local_shader.cpp
+        runtime/src/platform_android.cpp
         runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp
         runtime/src/platform_android_motion.cpp runtime/src/memguard_android.cpp
         "${GLUE}/android_native_app_glue.c")
@@ -232,7 +233,7 @@ if(ANDROID)
     # Our ANativeActivity_onCreate (platform_android.cpp) runs first, on the UI thread, then calls the glue's.
     set_source_files_properties("${GLUE}/android_native_app_glue.c" PROPERTIES
         COMPILE_DEFINITIONS "ANativeActivity_onCreate=glue_ANativeActivity_onCreate")
-    target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS} android log aaudio mediandk)
+    target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS} android log aaudio mediandk dl)
     target_compile_options(${NX_GAME} PRIVATE -O3 -fvisibility=hidden -fno-semantic-interposition -march=armv8-a+crypto -fomit-frame-pointer -fno-math-errno)
     # Custom GPU drivers (Turnip / Mali / Panfrost): libadrenotools opens a driver .so the user imported, in place of the system Vulkan
     # driver (platform_android.cpp). Its hook libraries (libhook_impl.so and the three *_hook.so) are packed in the
@@ -242,7 +243,7 @@ if(ANDROID)
     add_subdirectory(third_party/libadrenotools adrenotools EXCLUDE_FROM_ALL)
     target_link_libraries(${NX_GAME} PRIVATE adrenotools)
     add_dependencies(${NX_GAME} hook_impl main_hook file_redirect_hook gsl_alloc_hook)
-    target_compile_definitions(${NX_GAME} PRIVATE NX_CUSTOM_DRIVER=1)
+    target_compile_definitions(${NX_GAME} PRIVATE NX_CUSTOM_DRIVER=1 NX_LOCAL_SHADERS=1)
     # The glue's ANativeActivity_onCreate must be exported. 16 KB page alignment: Android 15+ devices with 16 KB pages.
     target_link_options(${NX_GAME} PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
 elseif(APPLE)

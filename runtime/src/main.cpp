@@ -461,7 +461,7 @@ void boot() {
             have += hex;
         }
         const char* known_builds[] = {
-            "708BCACA873EA32B", "B78A03E489E5BD92", "6E1F4CAE92A28C91", "2F2253ACD6BE5D87"
+            "708BCACA873EA32B", "D4B150B29A931CD3", "B78A03E489E5BD92", "6E1F4CAE92A28C91", "2F2253ACD6BE5D87"
         };
         bool known = false;
         for (const char* k : known_builds) {
@@ -473,7 +473,7 @@ void boot() {
         } else if (allow_any) {
             log("p5r: main build %s allowed by NX_ALLOW_ANY_BUILD switch", have.c_str());
         } else {
-            fatal("exefs/main is build %s, not %s: this port is made for Persona 5 Royal 1.0.0 (US, EU, JP, or Asia). Set NX_ALLOW_ANY_BUILD=1 to override.",
+            fatal("exefs/main is build %s, not %s: this port is made for Persona 5 Royal 1.0.0 / 1.0.2 (US, EU, JP, or Asia). Set NX_ALLOW_ANY_BUILD=1 to override.",
                   have.c_str(), want);
         }
     }

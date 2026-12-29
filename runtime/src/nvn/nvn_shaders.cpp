@@ -251,6 +251,9 @@ Cache& cache() {
 }
 
 std::atomic<uint64_t> g_shader_epoch{0};
+std::atomic<uint32_t> g_shaders_compiling{0};
+std::atomic<uint64_t> g_shaders_compiled{0};
+std::atomic<uint64_t> g_shaders_cached{0};
 
 void ensure_resources_loaded(Cache& k) {
     if (k.resources_loaded) return;
@@ -277,6 +280,12 @@ void populate_control(ShaderInfo& info, const uint8_t* code, const ShaderControl
 }  // namespace
 
 uint64_t shader_epoch() { return g_shader_epoch.load(std::memory_order_acquire); }
+
+void shader_osd_stats(uint32_t& compiling, uint64_t& compiled, uint64_t& cached) {
+    compiling = g_shaders_compiling.load(std::memory_order_acquire);
+    compiled = g_shaders_compiled.load(std::memory_order_acquire);
+    cached = g_shaders_cached.load(std::memory_order_acquire);
+}
 
 const ShaderInfo* shader_by_hash(const std::string& hash) {
     Cache& k = cache();
@@ -340,6 +349,7 @@ const ShaderInfo* shader_for_prewarm(const std::string& hash) {
     if (inserted) {
         it->second = std::move(info);
         g_shader_epoch.fetch_add(1, std::memory_order_release);
+        g_shaders_cached.fetch_add(1, std::memory_order_relaxed);
     }
     return it->second.get();
 }
@@ -390,12 +400,17 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
         k.retry_after[hash] = plat::monotonic_ns() + s * 1'000'000'000ull;
     };
     if (!have_spv && local_shaders_enabled()) {
+        struct CompilingGuard {
+            CompilingGuard() { g_shaders_compiling.fetch_add(1, std::memory_order_acq_rel); }
+            ~CompilingGuard() { g_shaders_compiling.fetch_sub(1, std::memory_order_acq_rel); }
+        } guard;
         std::string generated_hash, error;
         if (!local::compile(dir, code, c.code_size, ctrl, 0x880, generated_hash, error)) {
             log("nvn: local shader %s failed: %s", hash.c_str(), error.c_str());
             retry_later();
             return nullptr;
         }
+        g_shaders_compiled.fetch_add(1, std::memory_order_acq_rel);
         log("nvn: generated local shader %s", hash.c_str());
         have_spv = read_whole(dir + hash + ".spv", bytes) && (bytes.size() % 4 == 0) && !bytes.empty();
     }
@@ -460,6 +475,7 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     if (inserted) {
         it->second = std::move(info);
         g_shader_epoch.fetch_add(1, std::memory_order_release);
+        g_shaders_cached.fetch_add(1, std::memory_order_relaxed);
     } else if (it->second) {
         populate_control(*it->second, code, c);
     }

@@ -240,6 +240,7 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control);
 const ShaderInfo* shader_for_prewarm(const std::string& hash);
 const ShaderInfo* shader_by_hash(const std::string& hash);  // one already loaded, or null
 uint64_t shader_epoch();
+void shader_osd_stats(uint32_t& compiling, uint64_t& compiled, uint64_t& cached);
 #endif
 
 }  // namespace nx::nvn

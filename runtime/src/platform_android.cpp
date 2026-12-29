@@ -1077,6 +1077,21 @@ extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_
     __android_log_print(ANDROID_LOG_INFO, "p5r", "GameBridge.nativeSetPaused(%p): %d",
                         &nx::plat::g_menu_paused, next ? 1 : 0);
 }
+namespace nx::nvn {
+void shader_osd_stats(uint32_t& compiling, uint64_t& compiled, uint64_t& cached);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetShaderStats(
+    JNIEnv* env, jclass, jlongArray out_arr) {
+    if (!out_arr || env->GetArrayLength(out_arr) < 3) return JNI_FALSE;
+    uint32_t compiling = 0;
+    uint64_t compiled = 0, cached = 0;
+    nx::nvn::shader_osd_stats(compiling, compiled, cached);
+    jlong vals[3] = {jlong(compiling), jlong(compiled), jlong(cached)};
+    env->SetLongArrayRegion(out_arr, 0, 3, vals);
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit(JNIEnv*, jclass) {
     nx::plat::set_game_paused(false);
     nx::nvn::pipeline_cache_save();
@@ -1102,6 +1117,7 @@ static void register_game_bridge(JNIEnv* env) {
         {"nativeSetMuted", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetMuted)},
         {"nativeSetPaused", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused)},
         {"nativePrepareExit", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit)},
+        {"nativeGetShaderStats", "([J)Z", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetShaderStats)},
     };
     jint rc = env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0]));
     env->DeleteLocalRef(cls);
@@ -1473,7 +1489,8 @@ extern "C" void android_main(android_app* app) {
     const std::string shared = !chosen.empty() ? chosen : std::string("/storage/emulated/0/") + nx::game::kInfo.title;
     const std::string own = (app && app->activity && app->activity->externalDataPath) ? app->activity->externalDataPath : shared;
     const bool has_image = (std::getenv("NX_GAME_FD") && *std::getenv("NX_GAME_FD")) ||
-                           (std::getenv("NX_GAME_NSP") && *std::getenv("NX_GAME_NSP"));
+                           (std::getenv("NX_GAME_NSP") && *std::getenv("NX_GAME_NSP")) ||
+                           (std::getenv("NX_INSTALLED_DIR") && *std::getenv("NX_INSTALLED_DIR"));
     if (!has_image && !has_data(own) && !has_all_files_access(app)) {
         request_all_files_access(app);
         while (!has_all_files_access(app)) {  // keep the app responsive until the switch is turned on

@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.system.Os
 import android.util.Log
@@ -40,6 +41,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -58,11 +60,13 @@ import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -90,6 +94,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -119,6 +124,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.coroutines.delay
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -182,6 +189,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private var batteryPct by mutableIntStateOf(100)
 
     private var fpsMeterOn by mutableStateOf(false)
+    private var hudPos by mutableStateOf("tl")
     private var fsrOn by mutableStateOf(false)
     private var bloomOn by mutableStateOf(true)
     private var touchShowOn by mutableStateOf(true)
@@ -190,6 +198,8 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
     private var menuDialog: Dialog? = null
     private var menuComposeView: ComposeView? = null
+    private var hudDialog: Dialog? = null
+    private var hudComposeView: ComposeView? = null
     private var backCallback: OnBackInvokedCallback? = null
     private val dismissDialogRunnable = Runnable {
         if (!menuOpen && !showExitConfirm) {
@@ -264,6 +274,60 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
         menuDialog = dialog
 
+        val hudCv = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@GameActivity)
+            setViewTreeViewModelStoreOwner(this@GameActivity)
+            setViewTreeSavedStateRegistryOwner(this@GameActivity)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                P5rMd3eTheme(themeMode = AppThemeMode.DARK) {
+                    if (!menuOpen && !editingControls) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val pillarInset = ((maxWidth - maxHeight * (16f / 9f)) / 2f).coerceAtLeast(0.dp) + 14.dp
+                            val osdAlign = if (fpsMeterOn && hudPos == "bl") Alignment.BottomEnd else Alignment.BottomStart
+                            ShaderCacheOsd(
+                                modifier = Modifier
+                                    .align(osdAlign)
+                                    .displayCutoutPadding()
+                                    .padding(horizontal = pillarInset, vertical = 14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        hudComposeView = hudCv
+
+        hudDialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
+            setCancelable(false)
+            setCanceledOnTouchOutside(false)
+            setContentView(
+                hudCv,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            window?.let { w ->
+                w.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                w.addFlags(
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    w.attributes = w.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+            }
+        }
+        syncHudWindow()
+
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback { handleBackToggle() }
             backCallback = cb
@@ -285,6 +349,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         applyImmersiveBars(window)
         refreshBattery()
         syncPauseState()
+        syncHudWindow()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -304,6 +369,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(dismissDialogRunnable)
+        hudDialog?.dismiss()
+        hudDialog = null
+        hudComposeView = null
         menuDialog?.dismiss()
         menuDialog = null
         menuComposeView = null
@@ -368,6 +436,19 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
     }
 
+    private fun syncHudWindow() {
+        val d = hudDialog ?: return
+        val want = !menuOpen && !editingControls && !isFinishing && !isDestroyed
+        if (want) {
+            if (!d.isShowing) {
+                d.show()
+                applyImmersiveBars(d.window)
+            }
+        } else if (d.isShowing) {
+            d.dismiss()
+        }
+    }
+
     private fun showMenuSmoothly() {
         mainHandler.removeCallbacks(dismissDialogRunnable)
         refreshBattery()
@@ -382,12 +463,14 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         mainHandler.post {
             menuOpen = true
             syncPauseState()
+            syncHudWindow()
         }
     }
 
     private fun closeMenuSmoothly() {
         menuOpen = false
         syncPauseState()
+        syncHudWindow()
         mainHandler.removeCallbacks(dismissDialogRunnable)
         mainHandler.postDelayed(dismissDialogRunnable, 260)
     }
@@ -458,6 +541,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
     private fun loadInitialSidebarState() {
         val cfg = Launcher.readConfig(configFile())
         fpsMeterOn = cfg["NX_SHOW_FPS"] == "1"
+        hudPos = cfg["NX_HUD_POS"] ?: "tl"
         fsrOn = cfg["NX_FSR"] == "1"
         bloomOn = cfg["NX_DISABLE_BLOOM"] != "1"
         touchShowOn = cfg["NX_TOUCH_SHOW"] != "0"
@@ -577,9 +661,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
             syncPauseState()
         }
 
-        LaunchedEffect(menuOpen, fpsMeterOn) {
+        LaunchedEffect(menuOpen, editingControls, fpsMeterOn) {
             runBridge("setFpsOverlay") {
-                GameBridge.nativeSetFpsOverlay(fpsMeterOn && !menuOpen)
+                GameBridge.nativeSetFpsOverlay(fpsMeterOn && !menuOpen && !editingControls)
             }
         }
 
@@ -821,7 +905,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                                     switchScale = 0.85f,
                                     onCheckedChange = { on ->
                                         fpsMeterOn = on
-                                        runBridge("setFpsOverlay") { GameBridge.nativeSetFpsOverlay(on && !menuOpen) }
+                                        runBridge("setFpsOverlay") { GameBridge.nativeSetFpsOverlay(on && !menuOpen && !editingControls) }
                                         persistConfigKey("NX_SHOW_FPS", if (on) "1" else "0")
                                     }
                                 )
@@ -1219,6 +1303,94 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
                         }
                     }
                 )
+            }
+        }
+    }
+
+    @Composable
+    private fun ShaderCacheOsd(modifier: Modifier = Modifier) {
+        val raw = remember { LongArray(3) }
+        var compiling by remember { mutableStateOf(0L) }
+        var compiled by remember { mutableStateOf(0L) }
+        var visible by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            var lastCompiled = 0L
+            var lastActiveMs = 0L
+            while (true) {
+                val ok = try {
+                    GameBridge.nativeGetShaderStats(raw)
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    val nowCompiling = raw[0]
+                    val nowCompiled = raw[1]
+                    val nowMs = android.os.SystemClock.uptimeMillis()
+                    if (nowCompiling > 0L || nowCompiled > lastCompiled) {
+                        lastCompiled = nowCompiled
+                        lastActiveMs = nowMs
+                        visible = true
+                    } else if (visible && (nowMs - lastActiveMs) >= 1600L) {
+                        visible = false
+                    }
+                    compiling = nowCompiling
+                    compiled = nowCompiled
+                }
+                delay(120L)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(260)),
+            modifier = modifier
+        ) {
+            val active = compiling > 0L
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF101318).copy(alpha = 0.86f),
+                border = BorderStroke(
+                    1.dp,
+                    if (active) Color(0x66FFCA28) else Color(0x4466BB6A)
+                )
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    if (active) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = Color(0xFFFFCA28),
+                            trackColor = Color(0x33FFCA28)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(Color(0xFF66BB6A), RoundedCornerShape(50))
+                        )
+                    }
+                    Text(
+                        text = if (active) {
+                            if (compiled > 0L) "Compiling shaders… ($compiled)" else "Compiling shaders…"
+                        } else {
+                            "Compiled $compiled shader${if (compiled == 1L) "" else "s"}"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        ),
+                        color = Color(0xFFECEFF1)
+                    )
+                }
             }
         }
     }

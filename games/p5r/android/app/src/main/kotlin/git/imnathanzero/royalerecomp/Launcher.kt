@@ -171,6 +171,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
@@ -491,6 +492,10 @@ class Launcher : ComponentActivity() {
     private var gameSubtitle by mutableStateOf("")
     private var updateSubtitle by mutableStateOf("None (base 1.0.0)")
     private var shadersPrepared by mutableStateOf(false)
+    private var installedAvailable by mutableStateOf(false)
+    private var playMode by mutableStateOf("direct")
+    private var showPlayModeDialog by mutableStateOf(false)
+    private var pendingImportMode = "shaders"
     private var keysSubtitle by mutableStateOf("")
     private var driverSubtitle by mutableStateOf("")
     private var hasCustomDriver by mutableStateOf(false)
@@ -537,11 +542,17 @@ class Launcher : ComponentActivity() {
                     updateKeepScreenOn(false)
                     if (rc == 0) {
                         shaderState = ShaderTranslationState.Idle
-                        refresh()
-                        launchGameActivity()
+                        if (pendingImportMode == "install") {
+                            prefs().edit().putString("play_mode", "installed").apply()
+                            notifySnack("Extracted to Android/data (you can now delete the NSP/XCI)")
+                            refresh()
+                        } else {
+                            refresh()
+                            launchGameActivity()
+                        }
                     } else {
                         shaderState = ShaderTranslationState.Failed(
-                            err.ifBlank { "Shader translation failed" }
+                            err.ifBlank { if (pendingImportMode == "install") "Extraction failed" else "Shader translation failed" }
                         )
                         refresh()
                     }
@@ -568,6 +579,10 @@ class Launcher : ComponentActivity() {
                 data = Bundle().apply {
                     putString(ImportService.KEY_URI, gameUri().orEmpty())
                     putString(ImportService.KEY_NAME, gameName())
+                    putString(ImportService.KEY_UPDATE_URI, updateUri().orEmpty())
+                    putString(ImportService.KEY_UPDATE_NAME, updateName())
+                    putString(ImportService.KEY_MODE, pendingImportMode)
+                    putString(ImportService.KEY_INSTALL_DIR, installedDir().path)
                     putString(ImportService.KEY_KEYS, keys.path)
                     putString(ImportService.KEY_TITLE_KEYS, if (titleKeys.exists()) titleKeys.path else "")
                     putString(ImportService.KEY_DATA_DIR, dataDir().path)
@@ -735,6 +750,10 @@ class Launcher : ComponentActivity() {
     private fun gameName(): String = prefs().getString("name", "") ?: ""
     private fun updateUri(): String? = prefs().getString("update_uri", null)
     private fun updateName(): String = prefs().getString("update_name", "") ?: ""
+    private fun installedDir(): File = File(getExternalFilesDir(null) ?: dataDir(), "installed")
+    private fun hasInstalledGame(): Boolean = File(installedDir(), "exefs/main").canRead()
+    private fun useInstalledMode(): Boolean =
+        prefs().getString("play_mode", "direct") == "installed" && hasInstalledGame()
     private fun hasKeys(): Boolean = keysFile(this, "prod.keys").length() > 0
 
     private fun hasAccess(): Boolean {
@@ -1264,6 +1283,91 @@ class Launcher : ComponentActivity() {
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text("Later")
+                    }
+                }
+            )
+        }
+
+        if (showPlayModeDialog) {
+            val canExtract = gameUri() != null && gameReadableState && hasKeys() && storageGranted && !isTranslating
+            AlertDialog(
+                onDismissRequest = { showPlayModeDialog = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(28.dp),
+                title = { Text("Play mode", modifier = Modifier.semantics { heading() }) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (installedAvailable) {
+                                "Installed copy found in Android/data (${installedDir().path}). Choose whether to run from it or directly from your NSP/XCI."
+                            } else {
+                                "Direct mode runs straight from your .nsp/.xci with on-demand shaders (no extraction). Or extract to Android/data so you can delete the .nsp/.xci."
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                showPlayModeDialog = false
+                                prefs().edit().putString("play_mode", "direct").apply()
+                                notifySnack("Play mode: Direct NSP/XCI")
+                                refresh()
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text(if (playMode != "installed") "Direct NSP/XCI (Active)" else "Use Direct NSP/XCI")
+                        }
+                        if (installedAvailable) {
+                            FilledTonalButton(
+                                onClick = {
+                                    showPlayModeDialog = false
+                                    prefs().edit().putString("play_mode", "installed").apply()
+                                    notifySnack("Play mode: Installed (Android/data)")
+                                    refresh()
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text(if (playMode == "installed") "Installed in Android/data (Active)" else "Use Installed (Android/data)")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                showPlayModeDialog = false
+                                startInstallToAndroidData()
+                            },
+                            enabled = canExtract,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text(if (installedAvailable) "Re-extract to Android/data" else "Extract to Android/data")
+                        }
+                        if (installedAvailable) {
+                            TextButton(
+                                onClick = {
+                                    showPlayModeDialog = false
+                                    busyMessage = "Removing installed files…"
+                                    Thread {
+                                        try { installedDir().deleteRecursively() } catch (_: Exception) {}
+                                        prefs().edit().putString("play_mode", "direct").apply()
+                                        runOnUiThread {
+                                            busyMessage = null
+                                            notifySnack("Removed installed copy from Android/data")
+                                            refresh()
+                                        }
+                                    }.start()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Delete installed copy", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showPlayModeDialog = false }) {
+                        Text("Close")
                     }
                 }
             )
@@ -1866,14 +1970,22 @@ class Launcher : ComponentActivity() {
                                         count = 7
                                     )
                                 }
-                                item(key = "home_pretranslate") {
+                                item(key = "home_play_mode") {
+                                    val modeSub = when {
+                                        installedAvailable && playMode == "installed" ->
+                                            "Installed in Android/data (tap to switch or remove)"
+                                        installedAvailable ->
+                                            "Direct NSP/XCI · Installed copy in Android/data"
+                                        else ->
+                                            "Direct NSP/XCI · Tap to extract to Android/data"
+                                    }
                                     SegmentedActionRow(
                                         icon = Icons.Rounded.Tune,
-                                        title = "Shader cache",
-                                        subtitle = if (shadersPrepared) "Pre-translated (tap to re-run)" else "On-demand (tap to pre-translate all)",
-                                        enabled = !isTranslating && gameUri() != null && gameReadableState && hasKeys() && storageGranted,
+                                        title = "Play mode",
+                                        subtitle = modeSub,
+                                        enabled = !isTranslating,
                                         showChevron = true,
-                                        onRowClick = { prepare() },
+                                        onRowClick = { showPlayModeDialog = true },
                                         index = 3,
                                         count = 7
                                     )
@@ -2935,6 +3047,11 @@ class Launcher : ComponentActivity() {
             askAccess()
             return
         }
+        if (useInstalledMode() || (hasInstalledGame() && (gameUri() == null || !gameReadableState))) {
+            save()
+            startActivity(gameIntent())
+            return
+        }
         if (gameUri() != null) {
             when {
                 !gameReadableState -> pickGameLauncher.launch(openDocIntent("*/*"))
@@ -3073,11 +3190,20 @@ class Launcher : ComponentActivity() {
                 }
 
                 shadersPrepared = isPrep
+                val instReady = hasInstalledGame()
+                installedAvailable = instReady
+                playMode = prefs().getString("play_mode", "direct") ?: "direct"
+                val runInstalled = (playMode == "installed" && instReady) || (instReady && (gameUri() == null || !readable))
                 var ready = false
                 when {
                     !access -> {
                         statusMessage = "All-files access is needed to read the game data."
                         playLabel = "Grant access"
+                    }
+                    runInstalled -> {
+                        statusMessage = "Ready: Installed in Android/data (on-demand shaders)"
+                        playLabel = "Play"
+                        ready = true
                     }
                     gameUri() != null && !readable -> {
                         statusMessage = Lang.f("The game file can no longer be read (%s): choose it again.", gameName())
@@ -3238,6 +3364,11 @@ class Launcher : ComponentActivity() {
         }
     }
 
+    private fun startInstallToAndroidData() {
+        pendingImportMode = "install"
+        prepare()
+    }
+
     private fun prepare() {
         if (isTranslating) return
         if (!hasAccess()) {
@@ -3284,6 +3415,12 @@ class Launcher : ComponentActivity() {
     }
 
     private fun gameIntent(): Intent = Intent(this, GameActivity::class.java).apply {
+        val instReady = hasInstalledGame()
+        val runInstalled = useInstalledMode() || (instReady && (gameUri() == null || !openGameForRuntime()))
+        if (runInstalled) {
+            putExtra(GameActivity.EXTRA_INSTALLED_DIR, installedDir().path)
+            return@apply
+        }
         val uri = gameUri()
         if (!uri.isNullOrBlank()) {
             putExtra(GameActivity.EXTRA_GAME_URI, uri)

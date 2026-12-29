@@ -399,7 +399,8 @@ void boot() {
     nce::init();
     static std::vector<std::unique_ptr<nce::NsoModule>> nso;
     nso.clear();
-    const std::string exefs = plat::data_root() + "/exefs";
+    const char* inst_dir = std::getenv("NX_INSTALLED_DIR");
+    const std::string exefs = (inst_dir && *inst_dir ? std::string(inst_dir) : plat::data_root()) + "/exefs";
     const nxi::GameImage* image = game_image();
 
     auto find_mod_exefs = [](const std::string& name) -> std::string {

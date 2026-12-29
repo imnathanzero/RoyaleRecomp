@@ -227,6 +227,143 @@ int run(int nsp_fd, const std::string& nsp_name, const std::string& keys, const 
     return 0;
 }
 
+bool mkdirs(const std::string& path) {
+    if (path.empty()) return false;
+    std::string cur;
+    for (size_t i = 0; i < path.size(); i++) {
+        cur.push_back(path[i]);
+        if (path[i] == '/' || i + 1 == path.size()) {
+            if (cur.size() > 1) mkdir(cur.c_str(), 0755);
+        }
+    }
+    struct stat st{};
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+int install_game(int nsp_fd, const std::string& nsp_name, int update_fd, const std::string& update_name,
+                 const std::string& keys, const std::string& title_keys, const std::string& install_dir,
+                 const std::string& data_dir) {
+    g_phase = 1, g_done = 0, g_total = 0;
+    set_error("");
+
+    std::vector<nxi::InputFile> in;
+    in.push_back({nsp_name, nsp_fd});
+    if (update_fd >= 0 && !update_name.empty()) in.push_back({update_name, update_fd});
+    int kfd = open(keys.c_str(), O_RDONLY | O_CLOEXEC);
+    if (kfd < 0) return fail("cannot read prod.keys");
+    in.push_back({"prod.keys", kfd});
+    int tfd = title_keys.empty() ? -1 : open(title_keys.c_str(), O_RDONLY | O_CLOEXEC);
+    if (tfd >= 0) in.push_back({"title.keys", tfd});
+
+    std::string err;
+    auto game = nxi::GameImage::open(in, 0, err);
+    close(kfd);
+    if (tfd >= 0) close(tfd);
+    if (!game) return fail(err);
+    if (!is_supported_title(game->title_id()))
+        return fail("unsupported Title ID: " + tid_str(game->title_id()) + " (expected Persona 5 Royal US, EU, JP, or Asia)");
+
+    auto main_it = game->exefs().find("main");
+    if (main_it == game->exefs().end() || main_it->second.size() < 0x48) return fail("the game file has no main");
+    char id[17];
+    for (int i = 0; i < 8; i++) std::snprintf(id + 2 * i, 3, "%02X", main_it->second[0x40 + i]);
+
+    const std::string stage = install_dir + ".new";
+    const std::string old = install_dir + ".old";
+    remove_tree(stage);
+    if (!mkdirs(stage + "/exefs") || !mkdirs(stage + "/extract/romfs"))
+        return fail("cannot create install directory: " + stage);
+
+    // 1. Write ExeFS files (update already applied by GameImage when update_fd >= 0)
+    for (const auto& [name, bytes] : game->exefs()) {
+        std::string dst = stage + "/exefs/" + name;
+        FILE* f = std::fopen(dst.c_str(), "wb");
+        if (!f) { remove_tree(stage); return fail("cannot write " + dst); }
+        bool ok = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        std::fclose(f);
+        if (!ok) { remove_tree(stage); return fail("write failed (out of storage?): " + dst); }
+    }
+
+    // 2. Collect RomFS file list and compute total bytes for progress reporting (in MiB)
+    struct FileItem {
+        std::string rel;
+        nxi::GameImage::Entry entry;
+    };
+    std::vector<FileItem> files;
+    uint64_t total_bytes = 0;
+    std::vector<std::string> dirs{""};
+    while (!dirs.empty()) {
+        std::string d = std::move(dirs.back());
+        dirs.pop_back();
+        for (const auto& [child, ent] : game->list(d)) {
+            std::string rel = d.empty() ? child : (d + "/" + child);
+            if (ent.dir) {
+                dirs.push_back(rel);
+            } else {
+                files.push_back({rel, ent});
+                total_bytes += ent.size;
+            }
+        }
+    }
+
+    g_phase = 2;
+    g_done = 0;
+    g_total = int(std::max<uint64_t>(1, (total_bytes + (1ull << 20) - 1) >> 20));
+    std::vector<uint8_t> buf(4u << 20);
+    uint64_t copied = 0;
+
+    for (const auto& item : files) {
+        std::string dst = stage + "/extract/romfs/" + item.rel;
+        auto slash = dst.rfind('/');
+        if (slash != std::string::npos && !mkdirs(dst.substr(0, slash))) {
+            remove_tree(stage);
+            return fail("cannot create folder for " + item.rel);
+        }
+        FILE* f = std::fopen(dst.c_str(), "wb");
+        if (!f) { remove_tree(stage); return fail("cannot create " + dst); }
+        uint64_t off = 0;
+        while (off < item.entry.size) {
+            uint64_t want = std::min<uint64_t>(buf.size(), item.entry.size - off);
+            uint64_t got = game->read(item.entry, off, buf.data(), want);
+            if (got != want) {
+                std::fclose(f);
+                remove_tree(stage);
+                return fail("failed reading " + item.rel + " from game image");
+            }
+            if (std::fwrite(buf.data(), 1, size_t(got), f) != size_t(got)) {
+                std::fclose(f);
+                remove_tree(stage);
+                return fail("write failed (out of storage?): " + item.rel);
+            }
+            off += got;
+            copied += got;
+            g_done = int(copied >> 20);
+        }
+        std::fclose(f);
+    }
+
+    // 3. Finalize install atomically
+    g_phase = 4;
+    if (FILE* f = std::fopen((stage + "/installed.txt").c_str(), "w")) {
+        std::fprintf(f, "%s\n%s\n%s\n", nsp_name.c_str(), id, update_name.c_str());
+        std::fclose(f);
+    }
+    remove_tree(old);
+    rename(install_dir.c_str(), old.c_str());
+    if (rename(stage.c_str(), install_dir.c_str()) != 0) {
+        rename(old.c_str(), install_dir.c_str());
+        remove_tree(stage);
+        return fail("cannot finalize install at " + install_dir);
+    }
+    remove_tree(old);
+
+    if (!data_dir.empty()) {
+        extract_control_to_dir(nsp_fd, nsp_name, keys, title_keys, data_dir, tid_str(game->title_id()));
+    }
+    g_phase = 5;
+    return 0;
+}
+
 }  // namespace
 
 extern "C" {
@@ -236,6 +373,13 @@ JNIEXPORT jint JNICALL Java_git_imnathanzero_royalerecomp_Importer_run(JNIEnv* e
                                                                        jstring work_dir, jint jobs) {
     return run(nsp_fd, jstr(env, nsp_name), jstr(env, keys), jstr(env, title_keys), jstr(env, data_dir),
                jstr(env, work_dir), jobs);
+}
+
+JNIEXPORT jint JNICALL Java_git_imnathanzero_royalerecomp_Importer_installGame(
+    JNIEnv* env, jclass, jint nsp_fd, jstring nsp_name, jint update_fd, jstring update_name,
+    jstring keys, jstring title_keys, jstring install_dir, jstring data_dir) {
+    return install_game(nsp_fd, jstr(env, nsp_name), update_fd, jstr(env, update_name),
+                        jstr(env, keys), jstr(env, title_keys), jstr(env, install_dir), jstr(env, data_dir));
 }
 
 JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_Importer_extractControl(

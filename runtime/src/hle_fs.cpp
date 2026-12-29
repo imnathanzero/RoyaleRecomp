@@ -132,6 +132,11 @@ uint64_t g_next = 1;
 
 fs::path data_root() { return fs::u8path(plat::data_root()); }
 
+fs::path romfs_root() {
+    const char* inst = std::getenv("NX_INSTALLED_DIR");
+    return (inst && *inst) ? (fs::u8path(inst) / "extract" / "romfs") : (data_root() / "extract" / "romfs");
+}
+
 std::string cstr(uint64_t p) { return p ? std::string(reinterpret_cast<const char*>(p)) : std::string(); }
 
 // Mounts served from the game image (the RomFS read in place). They keep a host folder in g_mounts too, only so the
@@ -288,7 +293,7 @@ void scan_mods() {
         modloader::BaseCpkSource* base_ptr = nullptr;
         fs::path packed_patch1 = mod_file("CPK/PATCH1.CPK");
         if (packed_patch1.empty()) {
-            fs::path ext_patch1 = data_root() / "extract" / "romfs" / "CPK" / "PATCH1.CPK";
+            fs::path ext_patch1 = romfs_root() / "CPK" / "PATCH1.CPK";
             if (fs::is_regular_file(ext_patch1, ec)) packed_patch1 = ext_patch1;
         }
         if (!packed_patch1.empty() && fs::is_regular_file(packed_patch1, ec)) {
@@ -376,11 +381,11 @@ void MountRom(CPU& c) {
     std::string name = cstr(c.x[0]);
     scan_mods();
     if (game_image()) {
-        g_mounts[name] = data_root() / "extract" / "romfs";
+        g_mounts[name] = romfs_root();
         g_image_mounts[name] = true;
         log("fs: mounted %s: -> the game file's RomFS", name.c_str());
     } else {
-        mount(name, data_root() / "extract" / "romfs");
+        mount(name, romfs_root());
     }
     c.x[0] = kOk;
 }
@@ -934,7 +939,7 @@ std::string read_game_file(const std::string& relative_to_romfs) {
         s.resize(size_t(img->read(*e, 0, s.data(), e->size)));
         return s;
     }
-    FILE* f = plat::fopen_utf8(utf8(data_root() / "extract" / "romfs" / fs::u8path(relative_to_romfs)), "rb");
+    FILE* f = plat::fopen_utf8(utf8(romfs_root() / fs::u8path(relative_to_romfs)), "rb");
     if (!f) return {};
     std::string s;
     char buf[65536];

@@ -169,6 +169,7 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         const val EXTRA_GAME_NAME = "game_name"
         const val EXTRA_UPDATE_URI = "update_uri"
         const val EXTRA_UPDATE_NAME = "update_name"
+        const val EXTRA_INSTALLED_DIR = "installed_dir"
         const val EXTRA_KEYS_PATH = "keys_path"
         const val EXTRA_TITLE_KEYS_PATH = "title_keys_path"
         private const val REQ_CONTROLS_EDITOR = 401
@@ -527,6 +528,9 @@ class GameActivity : NativeActivity(), LifecycleOwner, ViewModelStoreOwner, Save
         }
         intent.getStringExtra(EXTRA_UPDATE_NAME)?.takeIf { it.isNotBlank() }?.let {
             Os.setenv("NX_UPDATE_NAME", it, true)
+        }
+        intent.getStringExtra(EXTRA_INSTALLED_DIR)?.takeIf { it.isNotBlank() }?.let {
+            Os.setenv("NX_INSTALLED_DIR", it, true)
         }
         intent.getStringExtra(EXTRA_KEYS_PATH)?.takeIf { it.isNotBlank() }?.let {
             Os.setenv("NX_KEYS", it, true)

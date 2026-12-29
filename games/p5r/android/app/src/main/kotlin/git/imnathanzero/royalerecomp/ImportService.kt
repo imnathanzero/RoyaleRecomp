@@ -26,6 +26,10 @@ class ImportService : Service() {
 
         const val KEY_URI = "uri"
         const val KEY_NAME = "name"
+        const val KEY_UPDATE_URI = "update_uri"
+        const val KEY_UPDATE_NAME = "update_name"
+        const val KEY_MODE = "mode"
+        const val KEY_INSTALL_DIR = "install_dir"
         const val KEY_KEYS = "keys"
         const val KEY_TITLE_KEYS = "title_keys"
         const val KEY_DATA_DIR = "data_dir"
@@ -118,6 +122,10 @@ class ImportService : Service() {
 
         val uriStr = args.getString(KEY_URI).orEmpty()
         val name = args.getString(KEY_NAME).orEmpty()
+        val updateUriStr = args.getString(KEY_UPDATE_URI).orEmpty()
+        val updateName = args.getString(KEY_UPDATE_NAME).orEmpty()
+        val mode = args.getString(KEY_MODE).orEmpty().ifBlank { "shaders" }
+        val installDir = args.getString(KEY_INSTALL_DIR).orEmpty()
         val keysPath = args.getString(KEY_KEYS).orEmpty()
         val titleKeysPath = args.getString(KEY_TITLE_KEYS).orEmpty()
         val dataDir = args.getString(KEY_DATA_DIR).orEmpty()
@@ -133,16 +141,37 @@ class ImportService : Service() {
             try {
                 val uri = Uri.parse(uriStr)
                 contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    rc = Importer.run(
-                        pfd.fd,
-                        name,
-                        keysPath,
-                        titleKeysPath,
-                        dataDir,
-                        workDir,
-                        jobs
-                    )
-                    if (rc != 0) error = Importer.error().ifBlank { "Shader translation failed" }
+                    if (mode == "install") {
+                        val updPfd = if (updateUriStr.isNotBlank()) {
+                            contentResolver.openFileDescriptor(Uri.parse(updateUriStr), "r")
+                        } else null
+                        try {
+                            rc = Importer.installGame(
+                                pfd.fd,
+                                name,
+                                updPfd?.fd ?: -1,
+                                updateName,
+                                keysPath,
+                                titleKeysPath,
+                                installDir,
+                                dataDir
+                            )
+                        } finally {
+                            try { updPfd?.close() } catch (_: Exception) {}
+                        }
+                        if (rc != 0) error = Importer.error().ifBlank { "Game extraction failed" }
+                    } else {
+                        rc = Importer.run(
+                            pfd.fd,
+                            name,
+                            keysPath,
+                            titleKeysPath,
+                            dataDir,
+                            workDir,
+                            jobs
+                        )
+                        if (rc != 0) error = Importer.error().ifBlank { "Shader translation failed" }
+                    }
                 } ?: run {
                     error = "Cannot open selected game file"
                 }
@@ -156,6 +185,7 @@ class ImportService : Service() {
                 try {
                     File(workDir).deleteRecursively()
                     File(dataDir, "spirv.new").deleteRecursively()
+                    if (installDir.isNotBlank()) File("$installDir.new").deleteRecursively()
                 } catch (_: Exception) {
                 }
                 return@Thread

@@ -21,6 +21,18 @@ object Importer {
     ): Int
 
     @JvmStatic
+    external fun installGame(
+        nspFd: Int,
+        nspName: String,
+        updateFd: Int,
+        updateName: String,
+        keysPath: String,
+        titleKeysPath: String,
+        installDir: String,
+        dataDir: String
+    ): Int
+
+    @JvmStatic
     external fun extractControl(
         nspFd: Int,
         nspName: String,

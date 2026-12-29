@@ -27,30 +27,7 @@ using namespace nx::vk;
 
 namespace {
 
-struct HudRect {
-    float x, y, w, h;
-};
-
-struct HudPos {
-    float x, y;
-};
-
-// Anchor a HUD pill of size (pill_w, pill_h) inside the active game viewport rect `vp`
-// in actual swapchain pixel coordinates with equal DPI-scaled margins (`margin_px`).
-HudPos compute_hud_anchor(const HudRect& vp, float pill_w, float pill_h, float margin_px, const char* pos_env) {
-    const char v = (pos_env && pos_env[0]) ? pos_env[0] : 't';
-    const char h = (pos_env && pos_env[0] && pos_env[1]) ? pos_env[1] : 'l';
-    float x = vp.x + margin_px;
-    if (h == 'r') x = vp.x + vp.w - pill_w - margin_px;
-    else if (h == 'c') x = vp.x + (vp.w - pill_w) * 0.5f;
-    float y = vp.y + margin_px;
-    if (v == 'b') y = vp.y + vp.h - pill_h - margin_px;
-    const float min_x = vp.x + margin_px;
-    const float max_x = std::max(min_x, vp.x + vp.w - pill_w - margin_px);
-    const float min_y = vp.y + margin_px;
-    const float max_y = std::max(min_y, vp.y + vp.h - pill_h - margin_px);
-    return {std::round(std::clamp(x, min_x, max_x)), std::round(std::clamp(y, min_y, max_y))};
-}
+std::atomic<uint64_t> g_fps_stats_packed{0};  // low 32: fps, high 32: avg_ms_x10
 
 // glslc -O --target-env=vulkan1.0 of present.vert:
 //   #version 450
@@ -418,97 +395,25 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     // The touch controls (platform_android_input.cpp), in upright uv; none elsewhere.
     plat::OverlayShape shapes[kOverlayMax];
     size_t count = plat::touch_overlay(shapes, kOverlayMax);
-    // Native compact sharp-cornered rectangular FPS + frametime + RAM HUD (toggled live via plat::fps_overlay()),
-    // anchored to the active game viewport rect with symmetric DPI-scaled margins.
-    uint32_t fps_chars[24] = {};
-    float fps_rect[4] = {}, fps_meta[4] = {}, fps_text[4] = {};
-    if (plat::fps_overlay() && !plat::game_paused() && count < kOverlayMax) {
-        static uint64_t t0 = plat::monotonic_ns(), frames = 0;
-        static uint32_t fps = 0;
-        static float avg_ms = 0.0f;
-        static uint32_t rss_mb = 0;
+    // Track FPS and frametime for the Compose OSD pill (native Vulkan bitmap HUD draw pass is disabled
+    // so only a single unified OSD renderer is ever active).
+    if (plat::fps_overlay() && !plat::game_paused()) {
+        static uint64_t t0 = 0, frames = 0;
         uint64_t now = plat::monotonic_ns();
-        frames++;
-        uint64_t dt = now - t0;
-        if (dt >= 350'000'000ull) {
-            fps = uint32_t((frames * 1'000'000'000ull + dt / 2) / dt);
-            avg_ms = float(dt) / (1e6f * float(frames));
-#if defined(__ANDROID__) || defined(__linux__)
-            if (FILE* f = std::fopen("/proc/self/statm", "r")) {
-                unsigned long size_p = 0, rss_p = 0;
-                if (std::fscanf(f, "%lu %lu", &size_p, &rss_p) == 2) {
-                    rss_mb = uint32_t((uint64_t(rss_p) * uint64_t(sysconf(_SC_PAGESIZE))) >> 20);
-                }
-                std::fclose(f);
-            }
-#endif
-            frames = 0;
+        if (t0 == 0 || now - t0 >= 2'000'000'000ull) {
             t0 = now;
-        }
-        // Compact unpadded layout ("35 FPS  28.6ms  907M") so left/right padding and inter-token gaps stay symmetric.
-        char seg_fps[12], seg_ms[12], seg_ram[12], text[32];
-        int n_fps = std::snprintf(seg_fps, sizeof seg_fps, "%u FPS", std::min<uint32_t>(fps, 999));
-        int n_ms = std::snprintf(seg_ms, sizeof seg_ms, "  %.1fms", std::clamp(avg_ms, 0.0f, 999.9f));
-        uint32_t fps_end = uint32_t(std::max(0, n_fps));
-        uint32_t ms_end = fps_end + uint32_t(std::max(0, n_ms));
-        if (rss_mb > 0) {
-            std::snprintf(seg_ram, sizeof seg_ram, "  %uM", std::min<uint32_t>(rss_mb, 99999));
-            std::snprintf(text, sizeof text, "%s%s%s", seg_fps, seg_ms, seg_ram);
+            frames = 0;
         } else {
-            std::snprintf(text, sizeof text, "%s%s", seg_fps, seg_ms);
+            frames++;
+            uint64_t dt = now - t0;
+            if (dt >= 350'000'000ull) {
+                uint32_t fps = uint32_t((frames * 1'000'000'000ull + dt / 2) / dt);
+                uint32_t avg_ms_x10 = uint32_t((dt / 100'000ull + frames / 2) / frames);
+                g_fps_stats_packed.store(uint64_t(fps) | (uint64_t(avg_ms_x10) << 32), std::memory_order_relaxed);
+                frames = 0;
+                t0 = now;
+            }
         }
-        for (int i = 0; i < 24; i++) fps_chars[i] = 255u;
-        uint32_t fps_count = 0;
-        for (const char* ch = text; *ch && fps_count < 24; ch++) {
-            uint32_t gidx = 255u;
-            if (*ch >= '0' && *ch <= '9') gidx = plat::kGlyphDigit0 + uint32_t(*ch - '0');
-            else if (*ch == '.') gidx = 25u;
-            else if (*ch == 'm') gidx = 26u;
-            else if (*ch == 's') gidx = 27u;
-            else if (*ch == 'F') gidx = 28u;
-            else if (*ch == 'P') gidx = 29u;
-            else if (*ch == 'S') gidx = 30u;
-            else if (*ch == 'M') gidx = 31u;
-            fps_chars[fps_count++] = gidx;
-        }
-        // Match f262595's original FPS color thresholds (>=27 green, >=20 amber, <20 red).
-        const int fps_state = (fps >= 27u) ? 0
-                            : (fps >= 20u) ? 1
-                                           : 2;
-
-        // Compact integer bitmap scale (scale=2 at 720p => 14px glyph height) with balanced symmetric padding.
-        const int scale = std::max(1, int(std::floor(th * 0.020f / 7.0f)));
-        const float glyph_h = 7.0f * float(scale);
-        const float pad_y = std::round(glyph_h * 0.60f);
-        const float pad_x = std::round(glyph_h * 0.72f);
-        const float text_w = float(fps_count * 6u - 1u) * float(scale);
-        const float box_h = glyph_h + 2.0f * pad_y;
-        const float box_w = text_w + 2.0f * pad_x;
-
-        const HudRect vp{p.box[0] * tw, p.box[1] * th, p.box[2] * tw, p.box[3] * th};
-        const float margin_px = std::round(th * 0.022f);  // ~16dp equivalent at 720p, equal X/Y
-        const HudPos anchor = compute_hud_anchor(vp, box_w, box_h, margin_px, std::getenv("NX_HUD_POS"));
-        const float left_x = anchor.x;
-        const float top_y = anchor.y;
-        const float tx = std::round(left_x + pad_x);
-        const float ty = std::round(top_y + pad_y);
-
-        fps_rect[0] = left_x + box_w * 0.5f;
-        fps_rect[1] = top_y + box_h * 0.5f;
-        fps_rect[2] = box_w * 0.5f;
-        fps_rect[3] = box_h * 0.5f;
-
-        fps_meta[0] = tw;
-        fps_meta[1] = th;
-        fps_meta[2] = float(scale);
-        fps_meta[3] = float(fps_state);
-
-        fps_text[0] = tx;
-        fps_text[1] = ty;
-        fps_text[2] = float(fps_count);
-        fps_text[3] = float(fps_end + ms_end * 32u);
-
-        shapes[count++] = {0.0f, 0.0f, -1.0f, 0.0f, 0u};  // z < 0 => native boxy HUD sentinel
     }
     // The set is cached per (descriptor epoch, view, upload buffer) while dynamic UBO offsets change per frame.
     Upload ubo = upload_alloc(kOverlayBytes, 256);
@@ -516,10 +421,6 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
         std::memset(ubo.ptr, 0, kOverlayBytes);
         uint8_t* base = static_cast<uint8_t*>(ubo.ptr);
         std::memcpy(base + 16 * kOverlayMax, kFont, sizeof kFont);
-        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords, fps_rect, sizeof fps_rect);
-        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 16, fps_meta, sizeof fps_meta);
-        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 32, fps_text, sizeof fps_text);
-        std::memcpy(base + 16 * kOverlayMax + 4 * kFontWords + 48, fps_chars, sizeof fps_chars);
         auto* dst = reinterpret_cast<float*>(ubo.ptr);
         for (size_t k = 0; k < count; k++)
             dst[4 * k] = shapes[k].x, dst[4 * k + 1] = shapes[k].y, dst[4 * k + 2] = shapes[k].r,
@@ -602,6 +503,12 @@ GpuImage* present_pass_test_target() {
     }
     log("nvn/vk: present test: %ux%u, turned %u degrees", w, h, deg);
     return &img;
+}
+
+void fps_osd_stats(uint32_t& fps, uint32_t& avg_ms_x10) {
+    uint64_t packed = g_fps_stats_packed.load(std::memory_order_relaxed);
+    fps = uint32_t(packed & 0xFFFFFFFFull);
+    avg_ms_x10 = uint32_t(packed >> 32);
 }
 
 }  // namespace nx::nvn

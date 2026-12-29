@@ -1079,6 +1079,7 @@ extern "C" JNIEXPORT void JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_
 }
 namespace nx::nvn {
 void shader_osd_stats(uint32_t& compiling, uint64_t& compiled, uint64_t& cached);
+void fps_osd_stats(uint32_t& fps, uint32_t& avg_ms_x10);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetShaderStats(
@@ -1089,6 +1090,16 @@ extern "C" JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_GameBri
     nx::nvn::shader_osd_stats(compiling, compiled, cached);
     jlong vals[3] = {jlong(compiling), jlong(compiled), jlong(cached)};
     env->SetLongArrayRegion(out_arr, 0, 3, vals);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetFpsStats(
+    JNIEnv* env, jclass, jlongArray out_arr) {
+    if (!out_arr || env->GetArrayLength(out_arr) < 2) return JNI_FALSE;
+    uint32_t fps = 0, avg_ms_x10 = 0;
+    nx::nvn::fps_osd_stats(fps, avg_ms_x10);
+    jlong vals[2] = {jlong(fps), jlong(avg_ms_x10)};
+    env->SetLongArrayRegion(out_arr, 0, 2, vals);
     return JNI_TRUE;
 }
 
@@ -1118,6 +1129,7 @@ static void register_game_bridge(JNIEnv* env) {
         {"nativeSetPaused", "(Z)V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeSetPaused)},
         {"nativePrepareExit", "()V", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativePrepareExit)},
         {"nativeGetShaderStats", "([J)Z", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetShaderStats)},
+        {"nativeGetFpsStats", "([J)Z", reinterpret_cast<void*>(Java_git_imnathanzero_royalerecomp_GameBridge_nativeGetFpsStats)},
     };
     jint rc = env->RegisterNatives(cls, methods, sizeof(methods) / sizeof(methods[0]));
     env->DeleteLocalRef(cls);

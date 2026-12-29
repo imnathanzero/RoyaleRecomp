@@ -38,7 +38,7 @@ namespace SpirvHarness
         public string Queries = "";
     }
 
-    static class Program
+    static partial class Program
     {
         const uint ComputeMagic = 0x12345679;
         static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);

@@ -244,10 +244,11 @@ class Launcher : ComponentActivity() {
         const val DATA = "RoyaleRecomp"
 
         private val KNOWN_BUILDS = arrayOf(
-            "708BCACA873EA32B", // US
-            "B78A03E489E5BD92", // EU
-            "6E1F4CAE92A28C91", // JP
-            "2F2253ACD6BE5D87"  // Asia
+            "708BCACA873EA32B", // US 1.0.0
+            "D4B150B29A931CD3", // US 1.0.2 (v131072)
+            "B78A03E489E5BD92", // EU 1.0.0
+            "6E1F4CAE92A28C91", // JP 1.0.0
+            "2F2253ACD6BE5D87"  // Asia 1.0.0
         )
 
         fun dataDir(): File = File(Environment.getExternalStorageDirectory(), DATA)
@@ -488,6 +489,8 @@ class Launcher : ComponentActivity() {
     private var statusMessage by mutableStateOf("")
     private var playLabel by mutableStateOf("")
     private var gameSubtitle by mutableStateOf("")
+    private var updateSubtitle by mutableStateOf("None (base 1.0.0)")
+    private var shadersPrepared by mutableStateOf(false)
     private var keysSubtitle by mutableStateOf("")
     private var driverSubtitle by mutableStateOf("")
     private var hasCustomDriver by mutableStateOf(false)
@@ -695,6 +698,10 @@ class Launcher : ComponentActivity() {
         if (res.resultCode == RESULT_OK) res.data?.data?.let { onGamePicked(it) }
         refresh()
     }
+    private val pickUpdateLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) res.data?.data?.let { onUpdatePicked(it) }
+        refresh()
+    }
     private val pickKeysLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == RESULT_OK) res.data?.let { onKeysPicked(it) }
         else refresh()
@@ -726,6 +733,8 @@ class Launcher : ComponentActivity() {
     private fun prefs(): SharedPreferences = getSharedPreferences("game", MODE_PRIVATE)
     private fun gameUri(): String? = prefs().getString("uri", null)
     private fun gameName(): String = prefs().getString("name", "") ?: ""
+    private fun updateUri(): String? = prefs().getString("update_uri", null)
+    private fun updateName(): String = prefs().getString("update_name", "") ?: ""
     private fun hasKeys(): Boolean = keysFile(this, "prod.keys").length() > 0
 
     private fun hasAccess(): Boolean {
@@ -1047,7 +1056,6 @@ class Launcher : ComponentActivity() {
                                         !storageGranted -> Icons.Rounded.FolderOpen to "Grant access"
                                         gameUri() != null && !gameReadableState -> Icons.Outlined.Description to "Choose game"
                                         gameUri() != null && !hasKeys() -> Icons.Outlined.Key to "Choose keys"
-                                        gameUri() != null && !prepared() -> Icons.Rounded.Build to "Prepare game"
                                         !hasData() -> Icons.Outlined.Description to "Choose game"
                                         else -> Icons.Rounded.Tune to "Setup needed"
                                     }
@@ -1823,7 +1831,27 @@ class Launcher : ComponentActivity() {
                                         showChevron = true,
                                         onRowClick = { pickGameLauncher.launch(openDocIntent("*/*")) },
                                         index = 0,
-                                        count = 5
+                                        count = 7
+                                    )
+                                }
+                                item(key = "home_update_file") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Rounded.Build,
+                                        title = "Update file (1.0.2 .nsp, optional)",
+                                        subtitle = updateSubtitle,
+                                        enabled = !isTranslating,
+                                        showChevron = true,
+                                        onRowClick = {
+                                            if (updateUri() != null) {
+                                                prefs().edit().remove("update_uri").remove("update_name").apply()
+                                                notifySnack("Update removed (using base 1.0.0)")
+                                                refresh()
+                                            } else {
+                                                pickUpdateLauncher.launch(openDocIntent("*/*"))
+                                            }
+                                        },
+                                        index = 1,
+                                        count = 7
                                     )
                                 }
                                 item(key = "home_keys") {
@@ -1834,8 +1862,20 @@ class Launcher : ComponentActivity() {
                                         enabled = !isTranslating,
                                         showChevron = true,
                                         onRowClick = { pickKeysLauncher.launch(openDocIntent("*/*", multiple = true)) },
-                                        index = 1,
-                                        count = 5
+                                        index = 2,
+                                        count = 7
+                                    )
+                                }
+                                item(key = "home_pretranslate") {
+                                    SegmentedActionRow(
+                                        icon = Icons.Rounded.Tune,
+                                        title = "Shader cache",
+                                        subtitle = if (shadersPrepared) "Pre-translated (tap to re-run)" else "On-demand (tap to pre-translate all)",
+                                        enabled = !isTranslating && gameUri() != null && gameReadableState && hasKeys() && storageGranted,
+                                        showChevron = true,
+                                        onRowClick = { prepare() },
+                                        index = 3,
+                                        count = 7
                                     )
                                 }
                                 item(key = "home_driver") {
@@ -1849,8 +1889,8 @@ class Launcher : ComponentActivity() {
                                             onSettingsRouteChange(SettingsRoute.DATA)
                                             onSelectTab(2)
                                         },
-                                        index = 2,
-                                        count = 5
+                                        index = 4,
+                                        count = 7
                                     )
                                 }
                                 item(key = "home_mods") {
@@ -1866,8 +1906,8 @@ class Launcher : ComponentActivity() {
                                         enabled = !isTranslating,
                                         showChevron = true,
                                         onRowClick = { onSelectTab(1) },
-                                        index = 3,
-                                        count = 5
+                                        index = 5,
+                                        count = 7
                                     )
                                 }
                                 item(key = "home_shortcut") {
@@ -1877,8 +1917,8 @@ class Launcher : ComponentActivity() {
                                         subtitle = "Create shortcut with custom icon",
                                         showChevron = true,
                                         onRowClick = { pickIconLauncher.launch(openDocIntent("image/*")) },
-                                        index = 4,
-                                        count = 5
+                                        index = 6,
+                                        count = 7
                                     )
                                 }
                                 if (!isWide) {
@@ -2899,8 +2939,7 @@ class Launcher : ComponentActivity() {
             when {
                 !gameReadableState -> pickGameLauncher.launch(openDocIntent("*/*"))
                 !hasKeys() -> pickKeysLauncher.launch(openDocIntent("*/*", multiple = true))
-                !prepared() -> prepare()
-                prepared() -> launchGameActivity()
+                else -> launchGameActivity()
             }
             return
         }
@@ -2952,6 +2991,8 @@ class Launcher : ComponentActivity() {
 
         val gn = gameName()
         gameSubtitle = if (gameUri() != null && gn.isNotEmpty()) gn else "Not selected"
+        val un = updateName()
+        updateSubtitle = if (updateUri() != null && un.isNotEmpty()) "$un (tap to clear)" else "None (base 1.0.0)"
         keysSubtitle = if (hasKeys()) "Installed" else "Missing"
         showDriver()
         if (access) isScanningMods = true
@@ -3031,6 +3072,7 @@ class Launcher : ComponentActivity() {
                     else -> "System settings only"
                 }
 
+                shadersPrepared = isPrep
                 var ready = false
                 when {
                     !access -> {
@@ -3045,12 +3087,10 @@ class Launcher : ComponentActivity() {
                         statusMessage = "Your prod.keys file is missing."
                         playLabel = "Choose prod.keys"
                     }
-                    gameUri() != null && !isPrep -> {
-                        statusMessage = Lang.f("Game: %s. It needs preparing: once, a few minutes.", gameName())
-                        playLabel = "Prepare the game"
-                    }
                     gameUri() != null -> {
-                        statusMessage = Lang.f("Game ready: %s", gameName())
+                        val shaderNote = if (isPrep) "pre-translated shaders" else "on-demand shaders"
+                        val updNote = if (updateUri() != null && updateName().isNotEmpty()) " + ${updateName()}" else ""
+                        statusMessage = Lang.f("Ready: %s%s (%s)", gameName(), updNote, shaderNote)
                         playLabel = "Play"
                         ready = true
                     }
@@ -3096,6 +3136,24 @@ class Launcher : ComponentActivity() {
         } catch (_: Exception) {
         }
         prefs().edit().putString("uri", uri.toString()).putString("name", name).apply()
+    }
+
+    private fun onUpdatePicked(uri: Uri) {
+        val name = displayName(uri)
+        val lower = name.lowercase(Locale.ROOT)
+        if (!lower.endsWith(".nsp") && !lower.endsWith(".xci")) {
+            tell(
+                "Not an update file",
+                "Choose the Persona 5 Royal 1.0.2 update .nsp file."
+            )
+            return
+        }
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {
+        }
+        prefs().edit().putString("update_uri", uri.toString()).putString("update_name", name).apply()
+        notifySnack("Update selected: $name")
     }
 
     private fun onKeysPicked(data: Intent) {
@@ -3230,6 +3288,11 @@ class Launcher : ComponentActivity() {
         if (!uri.isNullOrBlank()) {
             putExtra(GameActivity.EXTRA_GAME_URI, uri)
             putExtra(GameActivity.EXTRA_GAME_NAME, gameName())
+            val uUri = updateUri()
+            if (!uUri.isNullOrBlank()) {
+                putExtra(GameActivity.EXTRA_UPDATE_URI, uUri)
+                putExtra(GameActivity.EXTRA_UPDATE_NAME, updateName())
+            }
             putExtra(GameActivity.EXTRA_KEYS_PATH, keysFile(this@Launcher, "prod.keys").path)
             val tk = keysFile(this@Launcher, "title.keys")
             if (tk.exists()) putExtra(GameActivity.EXTRA_TITLE_KEYS_PATH, tk.path)

@@ -58,6 +58,19 @@ void open_image() {
         if (f < 0) fatal("game: cannot open %s", path);
         in.push_back({shown, f});
     }
+    if (const char* ufd = std::getenv("NX_UPDATE_FD"); ufd && *ufd) {
+        const char* uname = std::getenv("NX_UPDATE_NAME");
+        std::string un = uname && *uname ? uname : "update.nsp";
+        in.push_back({un, std::atoi(ufd)});
+        shown += " + " + un;
+    } else if (const char* upath = std::getenv("NX_UPDATE_NSP"); upath && *upath) {
+        int uf = open_read(upath);
+        if (uf >= 0) {
+            std::string un = base_name(upath);
+            in.push_back({un, uf});
+            shown += " + " + un;
+        }
+    }
     std::vector<int> keys;  // read while opening, then closed
     const char* k = std::getenv("NX_KEYS");
     if (!k || !*k) fatal("game: NX_KEYS (the prod.keys file) is not set");

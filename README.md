@@ -87,6 +87,7 @@ the report needs.
 - Original base fork: [p5r-android](https://github.com/Brandon04Gonzalez/p5r-android) by Brandon04Gonzalez, MIT.
 - Runtime: [SwitchGamesRecomp / Super Mario Bros. Wonder Recomp](https://github.com/BelmanteGu/SuperMarioWonderRecomp)
   by BelmanteGu (Projeto Belmante), MIT.
+- On-demand runtime shader translation, aligned AES-CTR read optimization, and Android event-loop sleep: adapted from [nxdevxz/p4g-android](https://github.com/nxdevxz/p4g-android), MIT.
 - Shader translation: Ryujinx's shader translator (Ryubing), MIT, built into the APK as a native library.
 - The native-execution idea is the one Switch emulators call NCE; this implementation is written for this runtime.
 - Like the upstream project, this port was written with a lot of AI assistance (Anthropic's Claude), directed and

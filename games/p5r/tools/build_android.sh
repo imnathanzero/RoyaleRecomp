@@ -114,17 +114,22 @@ for hook in libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_allo
     fi
 done
 
-if [ -z "${P5R_KEYSTORE:-}" ] && [ -f "$root/private/signkeys/android-signing.env" ]; then
-    # shellcheck disable=SC1091
-    . "$root/private/signkeys/android-signing.env"
-    ks_dir="$root/private/signkeys"
-    if [ ! -f "$ks_dir/$ANDROID_KEYSTORE" ] && [ -f "$ks_dir/keystore.base64" ]; then
-        base64 -d "$ks_dir/keystore.base64" > "$ks_dir/$ANDROID_KEYSTORE"
-    fi
-    export P5R_KEYSTORE="$ks_dir/$ANDROID_KEYSTORE"
-    export P5R_KEY_ALIAS="$ANDROID_KEY_ALIAS"
-    export P5R_KEYSTORE_PASSWORD="$ANDROID_STORE_PASSWORD"
-    export P5R_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+if [ -z "${P5R_KEYSTORE:-}" ]; then
+    for sign_env in "$root/private/signkeys/android-signing.env" "$root/private/android-signing.env"; do
+        if [ -f "$sign_env" ]; then
+            # shellcheck disable=SC1090
+            . "$sign_env"
+            ks_dir="$(dirname "$sign_env")"
+            if [ ! -f "$ks_dir/$ANDROID_KEYSTORE" ] && [ -f "$ks_dir/keystore.base64" ]; then
+                base64 -d "$ks_dir/keystore.base64" > "$ks_dir/$ANDROID_KEYSTORE"
+            fi
+            export P5R_KEYSTORE="$ks_dir/$ANDROID_KEYSTORE"
+            export P5R_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            export P5R_KEYSTORE_PASSWORD="$ANDROID_STORE_PASSWORD"
+            export P5R_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+            break
+        fi
+    done
 fi
 
 export ANDROID_HOME="$sdk"

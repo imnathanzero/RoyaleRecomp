@@ -435,23 +435,18 @@ void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
         return;
     }
     std::lock_guard lk(cb->lock);
-    if (cmd.op == Cmd::SetStencilRef) {
-        if (cb->last_stencil_ref == cmd.n) return;
-        cb->last_stencil_ref = cmd.n;
-    } else if (cmd.op == Cmd::SetStencilMask) {
-        if (cb->last_stencil_mask == cmd.n) return;
-        cb->last_stencil_mask = cmd.n;
-    } else if (cmd.op == Cmd::SetStencilValueMask) {
-        if (cb->last_stencil_value_mask == cmd.n) return;
-        cb->last_stencil_value_mask = cmd.n;
-    } else if (cmd.op == Cmd::CallList) {
-        cb->last_stencil_ref = ~0u;
-        cb->last_stencil_mask = ~0u;
-        cb->last_stencil_value_mask = ~0u;
-    }
+    // Note: do not suppress SetStencilRef/Mask/ValueMask by value alone at recording time because
+    // NVN face masks (front vs back) differ; face-blind suppression drops back-face updates.
     if (blob) {
+        constexpr size_t kAlign = 8;
+        size_t cur = cb->recording->blob_bytes.size();
+        size_t pad = (kAlign - (cur & (kAlign - 1))) & (kAlign - 1);
+        if (size > UINT32_MAX || cur + pad + size > UINT32_MAX) {
+            fatal("nvn: command blob arena overflow");
+        }
+        if (pad) cb->recording->blob_bytes.resize(cur + pad, 0);
+        uint32_t off = uint32_t(cur + pad);
         cmd.blob = uint32_t(cb->recording->blobs.size());
-        uint32_t off = uint32_t(cb->recording->blob_bytes.size());
         cb->recording->blobs.push_back({off, uint32_t(size)});
         auto* p = static_cast<const uint8_t*>(blob);
         cb->recording->blob_bytes.insert(cb->recording->blob_bytes.end(), p, p + size);

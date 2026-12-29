@@ -503,6 +503,19 @@ void resolve_sets(const ProgramLayout& layout) {
             }
         }
     }
+    if (d.direct_keys) {
+        // Reserve exact worst-case capacities up front so push_back() in append_write_from_key
+        // never reallocates and invalidates earlier VkWriteDescriptorSet::pBufferInfo/pImageInfo pointers.
+        const size_t max_buf = size_t(d.set_counts[0]) + size_t(d.set_counts[1]);
+        const size_t max_img = size_t(d.set_counts[2]) + size_t(d.set_counts[3]);
+        const size_t max_wr = max_buf + max_img;
+        if (d.buffers.capacity() < d.buffers.size() + max_buf)
+            d.buffers.reserve(std::max<size_t>(256, d.buffers.size() + max_buf));
+        if (d.images.capacity() < d.images.size() + max_img)
+            d.images.reserve(std::max<size_t>(256, d.images.size() + max_img));
+        if (d.writes.capacity() < d.writes.size() + max_wr)
+            d.writes.reserve(std::max<size_t>(512, d.writes.size() + max_wr));
+    }
     for (uint32_t k = 0; k < 4; k++) {
         if (k == 2 && d.sets[2] != VK_NULL_HANDLE) {
             g_set_hits++;
@@ -588,9 +601,6 @@ void resolve_sets(const ProgramLayout& layout) {
 
         if (d.direct_keys) {
             if (d.sets[k]) {
-                if (d.buffers.capacity() < 256) d.buffers.reserve(256);
-                if (d.images.capacity() < 256) d.images.reserve(256);
-                if (d.writes.capacity() < 512) d.writes.reserve(512);
                 for (uint32_t j = 0; j < key_n; j++) append_write_from_key(d, k, key_ptr[j], d.sets[k]);
             }
         } else if (!overflow) {
